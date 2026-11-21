@@ -87,11 +87,7 @@ dev = [
     "openai"
 ]
 redis = [
-<<<<<<< HEAD
-    "redis[hiredis]>=7.0,<8.2",
-=======
     "redis[hiredis]>=8.0,<8.2",
->>>>>>> fc0d080 (Upgrade redis dependencies)
     "langchain-redis<=0.3.1",
     "langchain-huggingface>=0.1.2,<1.3.0",
     "accelerate>=1.6.0,<1.17",
