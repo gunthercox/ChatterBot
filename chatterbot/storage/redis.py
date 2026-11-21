@@ -313,6 +313,7 @@ class RedisVectorStorageAdapter(StorageAdapter):
         """
         from redisvl.query.filter import Tag
 
+        stream = kwargs.pop('_stream', False)
         if page_size is not None and page_size <= 0:
             return []
         batch_size = min(page_size or 1000, 10000)
@@ -401,23 +402,31 @@ class RedisVectorStorageAdapter(StorageAdapter):
 
             return vector_search(_search_text)
         else:
-            statements = []
-            offset = 0
-            while page_size is None or len(statements) < page_size:
-                documents = self.vector_store.query_search(
-                    k=batch_size,
-                    filter=filter_condition,
-                    sort_by=ordering,
-                    offset=offset,
-                )
-                statements.extend(
-                    statement for document in documents
-                    if matches(statement := self.model_to_object(document))
-                )
-                if len(documents) < batch_size:
-                    break
-                offset += len(documents)
-            return statements[:page_size]
+            result_limit = None if stream else page_size
+
+            def iter_statements():
+                count = 0
+                offset = 0
+                while result_limit is None or count < result_limit:
+                    documents = self.vector_store.query_search(
+                        k=batch_size,
+                        filter=filter_condition,
+                        sort_by=ordering,
+                        offset=offset,
+                    )
+                    for document in documents:
+                        statement = self.model_to_object(document)
+                        if matches(statement):
+                            yield statement
+                            count += 1
+                            if result_limit is not None and count >= result_limit:
+                                return
+                    if len(documents) < batch_size:
+                        break
+                    offset += len(documents)
+
+            statements = iter_statements()
+            return statements if stream else list(statements)
 
     def create(
         self,
@@ -537,10 +546,22 @@ class RedisVectorStorageAdapter(StorageAdapter):
         else:
             self.vector_store.add_documents([document])
 
-    def get_random(self):
+    def get_random(self, **filters):
         """
         Returns a random statement from the database.
         """
+        if filters:
+            supported = {
+                'conversation', 'persona', 'tags', 'in_response_to', 'text',
+                'exclude_text', 'exclude_text_words', 'persona_not_startswith',
+                'search_text', 'search_in_response_to', 'search_text_contains',
+                'search_in_response_to_contains', 'order_by', 'page_size',
+            }
+            unsupported = filters.keys() - supported
+            if unsupported:
+                raise ValueError('Unsupported Redis filters: {}'.format(', '.join(sorted(unsupported))))
+            return self._get_random_from_statements(self.filter(_stream=True, **filters))
+
         client = self.vector_store.index.client
 
         random_key = None

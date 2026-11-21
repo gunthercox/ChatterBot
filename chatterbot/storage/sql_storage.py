@@ -209,7 +209,7 @@ class SQLStorageAdapter(StorageAdapter):
             if tags:
                 statements = statements.join(Statement.tags).filter(
                     Tag.name.in_(tags)
-                )
+                ).distinct()
 
             if exclude_text:
                 statements = statements.filter(
@@ -226,7 +226,7 @@ class SQLStorageAdapter(StorageAdapter):
 
             if persona_not_startswith:
                 statements = statements.filter(
-                    ~Statement.persona.startswith('bot:')
+                    ~Statement.persona.startswith(persona_not_startswith, autoescape=True)
                 )
 
             if search_text_contains:
@@ -437,10 +437,13 @@ class SQLStorageAdapter(StorageAdapter):
         finally:
             session.close()
 
-    def get_random(self):
+    def get_random(self, **filters):
         """
         Returns a random statement from the database.
         """
+        if filters:
+            return self._get_random_from_statements(self.filter(**filters))
+
         Statement = self.get_model('statement')
 
         session = self.Session()

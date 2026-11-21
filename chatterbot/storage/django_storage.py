@@ -84,6 +84,9 @@ class DjangoStorageAdapter(StorageAdapter):
 
         statements = Statement.objects.using(self.database).filter(**kwargs)
 
+        if tags:
+            statements = statements.distinct()
+
         if exclude_text:
             statements = statements.exclude(
                 text__in=exclude_text
@@ -100,7 +103,7 @@ class DjangoStorageAdapter(StorageAdapter):
 
         if persona_not_startswith:
             statements = statements.exclude(
-                persona__startswith='bot:'
+                persona__startswith=persona_not_startswith
             )
 
         if search_text_contains:
@@ -212,10 +215,13 @@ class DjangoStorageAdapter(StorageAdapter):
 
         return statement
 
-    def get_random(self):
+    def get_random(self, **filters):
         """
         Returns a random statement from the database
         """
+        if filters:
+            return self._get_random_from_statements(self.filter(**filters))
+
         Statement = self.get_model('statement')
 
         statement = Statement.objects.using(self.database).order_by('?').first()
