@@ -31,7 +31,12 @@ class BestMatch(LogicAdapter):
     def process(self, input_statement: Statement, additional_response_selection_parameters=None) -> Statement:
 
         # Get all statements that have a response text similar to the input statement
-        search_results = self.search_algorithm.search(input_statement)
+        if self.search_algorithm.name == 'semantic_vector_search':
+            search_parameters = dict(additional_response_selection_parameters or {})
+            search_parameters['exclude_text_words'] = list(search_parameters.get('exclude_text_words') or []) + list(self.excluded_words or [])
+            search_results = self.search_algorithm.search(input_statement, **search_parameters)
+        else:
+            search_results = self.search_algorithm.search(input_statement)
 
         # Use the input statement as the closest match if no other results are found
         input_statement.confidence = 0  # Use 0 confidence when no other results are found
@@ -70,9 +75,14 @@ class BestMatch(LogicAdapter):
         # quality or repetitive responses when using semantic vector search.
         #
         # Therefore, semantic vector search returns the Phase 1 result directly.
-        if self.search_algorithm.name == 'semantic_vector_search' and closest_match.confidence > 0:
-            response = closest_match
-            self.chatbot.logger.info('Using semantic search result directly: "{}"'.format(response.text))
+        if self.search_algorithm.name == 'semantic_vector_search':
+            if closest_match.confidence > 0:
+                response = closest_match
+                self.chatbot.logger.info('Using semantic search result directly: "{}"'.format(response.text))
+            elif self.default_responses:
+                response = self.get_default_response(input_statement)
+            else:
+                response = input_statement
         else:
             # For other search algorithms (indexed_text_search, text_search),
             # we need to find responses to the closest match
