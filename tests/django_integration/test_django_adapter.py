@@ -2,6 +2,7 @@ from django.test import TestCase
 from chatterbot.storage import DjangoStorageAdapter
 from chatterbot.conversation import Statement as StatementObject
 from chatterbot.ext.django_chatterbot.models import Statement
+from tests.storage.filtered_random_cases import FilteredRandomCases
 
 
 class DjangoAdapterTestCase(TestCase):
@@ -19,7 +20,7 @@ class DjangoAdapterTestCase(TestCase):
         self.adapter.drop()
 
 
-class DjangoStorageAdapterTests(DjangoAdapterTestCase):
+class DjangoStorageAdapterTests(FilteredRandomCases, DjangoAdapterTestCase):
 
     def test_count_returns_zero(self):
         """

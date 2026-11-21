@@ -211,7 +211,7 @@ class ChatterBotResponseTestCase(ChatBotTestCase):
         self.assertEqual(second_response.confidence, 0)
         self.assertEqual(second_response.in_response_to, 'How are you?')
 
-        # Make sure that the previous response was saved to the database
+        self.assertIn(second_response.text, ['Hi', 'Hello'])
         self.assertIsLength(results, 1)
         self.assertEqual(results[0].in_response_to, 'Hello')
 
@@ -300,9 +300,10 @@ class ChatterBotResponseTestCase(ChatBotTestCase):
         The response returned from the chatbot should preserve tags
         from the statement that was used to generated the response.
         """
-        self._create_with_search_text(text='Hello', tags=['test'])
-        response = self.chatbot.get_response('Hello')
+        self._create_with_search_text(text='Hello', in_response_to='Hi', tags=['test'])
+        response = self.chatbot.get_response('Hi')
 
+        self.assertEqual(response.text, 'Hello')
         self.assertEqual(response.get_tags(), ['test'])
 
     def test_get_response_with_text_and_kwargs(self):

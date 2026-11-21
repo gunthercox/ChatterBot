@@ -42,6 +42,18 @@ class StorageAdapterTestCase(TestCase):
         with self.assertRaises(StorageAdapter.AdapterMethodNotImplementedError):
             self.adapter.get_random()
 
+    def test_sample_filtered_statements(self):
+        from unittest.mock import patch
+
+        with patch('chatterbot.storage.storage_adapter.random.randrange', side_effect=[0, 0, 1]):
+            result = self.adapter._get_random_from_statements(iter(['first', 'second', 'third']))
+
+        self.assertEqual(result, 'second')
+
+    def test_sample_no_matching_statements(self):
+        with self.assertRaises(StorageAdapter.NoMatchingStatementsException):
+            self.adapter._get_random_from_statements(iter([]))
+
     def test_drop(self):
         with self.assertRaises(StorageAdapter.AdapterMethodNotImplementedError):
             self.adapter.drop()

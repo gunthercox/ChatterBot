@@ -24,8 +24,7 @@ class BestMatchTestCase(ChatBotTestCase):
 
     def test_no_choices(self):
         """
-        The input should be returned as the closest match if there
-        are no other results to return.
+        Return an eligible random statement when no response candidate exists.
         """
         self._create_with_search_text(text='Random')
 
@@ -37,9 +36,7 @@ class BestMatchTestCase(ChatBotTestCase):
 
     def test_no_known_responses(self):
         """
-        A match can be selected which has no known responses.
-        In this case a random response will be returned, but the confidence
-        should be zero because it is a random choice.
+        Pass response filters to random fallback when no response exists.
         """
         from unittest.mock import MagicMock
 
@@ -53,6 +50,110 @@ class BestMatchTestCase(ChatBotTestCase):
 
         self.assertEqual(match.confidence, 0)
         self.assertEqual(match.text, 'Random')
+        self.chatbot.storage.get_random.assert_called_once_with(
+            exclude_text=[], exclude_text_words=[], persona_not_startswith='bot:'
+        )
+
+    def test_random_fallback_respects_exclusions(self):
+        self._create_with_search_text(text='FORBIDDEN response')
+        self._create_with_search_text(text='Allowed response', conversation='wanted')
+        self._create_with_search_text(text='Wrong conversation', conversation='other')
+        self.adapter.excluded_words = ['forbidden']
+
+        response = self.adapter.process(
+            self._add_search_text(text='Unknown input'), {'conversation': 'wanted'}
+        )
+
+        self.assertEqual(response.text, 'Allowed response')
+        self.assertEqual(response.confidence, 0)
+
+    def test_random_fallback_no_eligible_statements_returns_input(self):
+        self._create_with_search_text(text='FORBIDDEN response')
+        self.adapter.excluded_words = ['forbidden']
+
+        response = self.adapter.process(self._add_search_text(text='Unknown input'))
+
+        self.assertEqual(response.text, 'Unknown input')
+        self.assertEqual(response.confidence, 0)
+
+    def test_selects_between_tied_responses(self):
+        self._create_with_search_text(text='First', in_response_to='Hello')
+        self._create_with_search_text(text='Second', in_response_to='Hello')
+        self.adapter.select_response = lambda statement, candidates, storage: candidates[-1]
+
+        response = self.adapter.process(self._add_search_text(text='Hello'))
+
+        self.assertEqual(response.text, 'Second')
+        self.assertEqual(response.confidence, 1)
+
+    def test_combines_response_exclusions(self):
+        self._create_with_search_text(text='Forbidden response', in_response_to='Hello')
+        self._create_with_search_text(text='Other excluded response', in_response_to='Hello')
+        self._create_with_search_text(text='Allowed response', in_response_to='Hello')
+        self.adapter.excluded_words = ['forbidden']
+
+        response = self.adapter.process(
+            self._add_search_text(text='Hello'),
+            {'exclude_text_words': ['other']},
+        )
+
+        self.assertEqual(response.text, 'Allowed response')
+
+    def test_combines_recent_and_requested_response_exclusions(self):
+        from unittest.mock import patch
+
+        self._create_with_search_text(text='Repeated', in_response_to='Hello')
+        self._create_with_search_text(text='Requested exclusion', in_response_to='Hello')
+        self._create_with_search_text(text='Allowed', in_response_to='Hello')
+        with patch('chatterbot.logic.best_match.filters.get_recent_repeated_responses', return_value=['Repeated']):
+            response = self.adapter.process(
+                self._add_search_text(text='Hello'),
+                {'exclude_text': ['Requested exclusion']},
+            )
+
+        self.assertEqual(response.text, 'Allowed')
+
+    def test_vector_candidates_use_selector_and_keep_their_confidence(self):
+        from unittest.mock import patch
+        from chatterbot.search import SemanticVectorSearch
+
+        self.adapter.search_algorithm = SemanticVectorSearch(self.chatbot)
+        self.adapter.maximum_similarity_threshold = 0.7
+        self.adapter.excluded_words = ['forbidden']
+        self.adapter.select_response = lambda statement, candidates, storage: candidates[-1]
+        candidates = [
+            Statement(text='Best', in_response_to='Hello', confidence=0.9),
+            Statement(text='Selected', in_response_to='Hello', confidence=0.8),
+            Statement(text='Below threshold', in_response_to='Hello', confidence=0.6),
+        ]
+        with patch.object(self.chatbot.storage, 'filter', side_effect=[[], candidates]) as storage_filter:
+            response = self.adapter.process(
+                self._add_search_text(text='Hello'),
+                {'exclude_text_words': ['other'], 'tags': ['wanted']},
+            )
+
+        self.assertEqual(response.text, 'Selected')
+        self.assertEqual(response.confidence, 0.8)
+        parameters = storage_filter.call_args_list[1].kwargs
+        self.assertEqual(parameters['exclude_text_words'], ['other', 'forbidden'])
+        self.assertEqual(parameters['tags'], ['wanted'])
+        self.assertEqual(parameters['search_in_response_to_contains'], 'Hello')
+
+    def test_below_threshold_only_highest_scoring_candidates_are_selected(self):
+        from unittest.mock import Mock
+
+        self.adapter.maximum_similarity_threshold = 0.9
+        self.adapter.search_algorithm = Mock()
+        self.adapter.search_algorithm.find_responses.return_value = [
+            Statement(text='Lower', confidence=0.5),
+            Statement(text='Best', confidence=0.8),
+        ]
+        self.adapter.select_response = Mock(side_effect=lambda statement, candidates, storage: candidates[0])
+
+        response = self.adapter.process(self._add_search_text(text='Hello'))
+
+        self.assertEqual(response.text, 'Best')
+        self.assertEqual([candidate.text for candidate in self.adapter.select_response.call_args.args[1]], ['Best'])
 
     def test_match_with_no_response(self):
         """

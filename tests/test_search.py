@@ -1,6 +1,6 @@
 from tests.base_case import ChatBotTestCase
 from chatterbot.conversation import Statement
-from chatterbot.search import TextSearch, IndexedTextSearch
+from chatterbot.search import TextSearch, IndexedTextSearch, SemanticVectorSearch
 from chatterbot import comparisons
 
 
@@ -48,6 +48,37 @@ class SearchTestCase(ChatBotTestCase):
         self.assertIsLength(results, 1)
         self.assertEqual(results[0].text, 'B')
         self.assertEqual(results[0].conversation, 'test_1')
+
+    def test_find_responses_keeps_tied_candidates_and_filters(self):
+        self._create_many_with_search_text([
+            Statement(text='First', in_response_to='Hello', conversation='wanted'),
+            Statement(text='Second', in_response_to='Hello', conversation='wanted'),
+            Statement(text='Excluded', in_response_to='Hello', conversation='other'),
+        ])
+        statement = self._add_search_text(text='Hello')
+
+        for search in (IndexedTextSearch(self.chatbot), TextSearch(self.chatbot)):
+            with self.subTest(search=search.name):
+                results = list(search.find_responses(statement, conversation='wanted'))
+                self.assertEqual([result.text for result in results], ['First', 'Second'])
+                self.assertEqual([result.confidence for result in results], [1, 1])
+
+    def test_vector_find_responses_keeps_all_scored_candidates(self):
+        from unittest.mock import patch
+
+        results = [
+            Statement(text='First', in_response_to='Hello', confidence=0.9),
+            Statement(text='Second', in_response_to='Hello', confidence=0.9),
+            Statement(text='No score', in_response_to='Hello', confidence=0),
+            Statement(text='No context', confidence=0.9),
+        ]
+        with patch.object(self.chatbot.storage, 'filter', return_value=results) as storage_filter:
+            candidates = list(SemanticVectorSearch(self.chatbot).find_responses(
+                Statement(text='Hello'), tags=['wanted']
+            ))
+
+        self.assertEqual([candidate.text for candidate in candidates], ['First', 'Second'])
+        self.assertEqual(storage_filter.call_args.kwargs['tags'], ['wanted'])
 
 
 class IndexedTextSearchComparisonFunctionSpacySimilarityTests(ChatBotTestCase):

@@ -3,9 +3,31 @@ import unittest
 from unittest import TestCase
 from chatterbot.conversation import Statement
 from chatterbot.storage.redis import RedisVectorStorageAdapter
+from tests.storage.filtered_random_cases import FilteredRandomCases
 
 
 class RedisStorageAdapterUnitTests(TestCase):
+
+    def test_filtered_random_reads_past_first_batch(self):
+        from unittest.mock import Mock
+
+        adapter = RedisVectorStorageAdapter.__new__(RedisVectorStorageAdapter)
+        adapter.vector_store = Mock()
+        excluded = [Statement(text='Forbidden') for _ in range(2)]
+        allowed = Statement(text='Allowed')
+        adapter.vector_store.query_search.side_effect = [excluded, [allowed]]
+        adapter.model_to_object = lambda document: document
+
+        result = adapter.get_random(exclude_text_words=['forbidden'], page_size=2)
+
+        self.assertEqual(result.text, 'Allowed')
+        self.assertEqual(adapter.vector_store.query_search.call_count, 2)
+
+    def test_filtered_random_rejects_unsupported_filters(self):
+        adapter = RedisVectorStorageAdapter.__new__(RedisVectorStorageAdapter)
+
+        with self.assertRaises(ValueError):
+            adapter.get_random(unknown_constraint='value')
 
     def test_drop_clears_index_without_dropping_it(self):
         from unittest.mock import Mock
@@ -80,7 +102,7 @@ class RedisStorageAdapterTestCase(TestCase):
         self.adapter.drop()
 
 
-class RedisStorageAdapterTests(RedisStorageAdapterTestCase):
+class RedisStorageAdapterTests(FilteredRandomCases, RedisStorageAdapterTestCase):
 
     def test_random_ignores_unrelated_keys(self):
         from unittest.mock import patch
@@ -394,6 +416,28 @@ class RedisOrderingTests(RedisStorageAdapterTestCase):
 
 
 class RedisChatBotIntegrationTests(RedisStorageAdapterTestCase):
+
+    def test_filtered_random_fallback_uses_redis_constraints(self):
+        from unittest.mock import patch
+        from chatterbot import ChatBot
+
+        bot = ChatBot(
+            'Redis integration test',
+            storage_adapter='chatterbot.storage.RedisVectorStorageAdapter',
+            index_name=self.adapter.vector_store.config.index_name,
+            read_only=True,
+            excluded_words=['forbidden'],
+        )
+        self.addCleanup(bot.storage.close)
+        bot.storage.create(text='FORBIDDEN response', tags=['wanted'])
+        bot.storage.create(text='Wrong tag', tags=['other'])
+        bot.storage.create(text='Allowed response', tags=['wanted'])
+
+        with patch.object(bot.logic_adapters[0].search_algorithm, 'find_responses', return_value=[]):
+            response = bot.get_response('Hello', additional_response_selection_parameters={'tags': ['wanted']})
+
+        self.assertEqual(response.text, 'Allowed response')
+        self.assertEqual(response.confidence, 0)
 
     def test_redis_example(self):
         from contextlib import redirect_stdout
