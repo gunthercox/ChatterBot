@@ -120,6 +120,7 @@ class RedisStorageAdapterTests(RedisStorageAdapterTestCase):
         results = self.adapter.filter(text=text)
 
         self.assertEqual(list(results), [])
+        self.assertEqual(self.adapter.count(), 0)
 
 
 class RedisStorageAdapterFilterTests(RedisStorageAdapterTestCase):

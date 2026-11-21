@@ -291,8 +291,7 @@ class RedisVectorStorageAdapter(StorageAdapter):
         Removes any responses from statements where the response text matches
         the input text.
         """
-        client = self.vector_store.index.client
-        client.delete(statement.id)
+        self.vector_store.delete(ids=[statement.id])
 
     def filter(self, page_size=4, **kwargs):
         """
@@ -551,15 +550,14 @@ class RedisVectorStorageAdapter(StorageAdapter):
         if statement.id:
             # When updating with an existing ID, first delete the old entry
             # to ensure a duplicate entry is not created
-            client = self.vector_store.index.client
-            client.delete(statement.id)
-
             # Extract the key from the full ID (format: prefix:key)
             if ':' in statement.id:
                 key = statement.id.split(':', 1)[1]
             else:
                 # If no delimiter found, use the entire ID as the key
                 key = statement.id
+
+            self.vector_store.delete(ids=[key])
 
             ids = self.vector_store.add_texts(
                 [document.page_content], [metadata], keys=[key]
