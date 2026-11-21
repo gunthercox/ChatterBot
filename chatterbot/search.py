@@ -7,6 +7,22 @@ if TYPE_CHECKING:
     from chatterbot.chatterbot import ChatBot
 
 
+def _find_text_responses(
+    search: Any,
+    input_statement: _Statement,
+    search_parameters: dict[str, Any],
+) -> Iterator[Any]:
+    for statement in search.chatbot.storage.filter(**search_parameters):
+        if not statement.in_response_to:
+            continue
+        confidence = search.compare_statements.compare_text(
+            input_statement.text, statement.in_response_to
+        )
+        if confidence > 0:
+            statement.confidence = confidence
+            yield statement
+
+
 class IndexedTextSearch:
     """
     :param statement_comparison_function: A comparison class.
@@ -36,6 +52,20 @@ class IndexedTextSearch:
         self.search_page_size = kwargs.get(
             'search_page_size', 1000
         )
+
+    def find_responses(
+        self,
+        input_statement: _Statement,
+        **additional_parameters: Any
+    ) -> Iterator[Any]:
+        """Yield response statements scored against their input context."""
+        search_parameters = {
+            'search_in_response_to_contains': input_statement.search_text,
+            'persona_not_startswith': 'bot:',
+            'page_size': self.search_page_size,
+        }
+        search_parameters.update(additional_parameters)
+        return _find_text_responses(self, input_statement, search_parameters)
 
     def search(
         self,
@@ -122,6 +152,19 @@ class TextSearch:
             'search_page_size', 1000
         )
 
+    def find_responses(
+        self,
+        input_statement: _Statement,
+        **additional_parameters: Any
+    ) -> Iterator[Any]:
+        """Yield response statements scored against their input context."""
+        search_parameters = {
+            'persona_not_startswith': 'bot:',
+            'page_size': self.search_page_size,
+        }
+        search_parameters.update(additional_parameters)
+        return _find_text_responses(self, input_statement, search_parameters)
+
     def search(
         self,
         input_statement: _Statement,
@@ -183,25 +226,8 @@ class SemanticVectorSearch:
     adapter's native vector similarity search capabilities.
 
     This search algorithm is designed for vector-based storage adapters like
-    RedisVectorStorageAdapter. Unlike indexed text search (IndexedTextSearch)
-    which uses string matching and requires a two-phase search, semantic vector
-    search finds the best matching response in a single phase using vector
-    similarity.
-
-    Architecture differences:
-    -------------------------
-    Indexed Text Search (SQL adapters):
-    - Phase 1: Find statements with string similarity to input
-    - Phase 2: Find variations of the match to get diverse responses
-    - Requires search_text and search_in_response_to indexed fields
-    - Uses comparison functions (Levenshtein, Jaccard, etc.)
-
-    Semantic Vector Search (Redis adapter):
-    - Single phase: Find statements with vector similarity to input
-    - Semantic embeddings capture contextual meaning
-    - No need for Phase 2 - vector similarity already provides the best match
-    - Does not use search_text/search_in_response_to fields
-    - Confidence scores based on cosine distance in vector space
+    RedisVectorStorageAdapter. It retrieves responses by the similarity of their
+    input context and uses confidence scores supplied by the storage adapter.
 
     :param search_page_size:
         The maximum number of records to load into memory at a time when searching.
@@ -215,6 +241,23 @@ class SemanticVectorSearch:
 
         self.search_page_size = kwargs.get(
             'search_page_size', 1000
+        )
+
+    def find_responses(
+        self,
+        input_statement: _Statement,
+        **additional_parameters: Any
+    ) -> Iterator[Any]:
+        """Yield response statements scored by vector similarity."""
+        search_parameters = {
+            'search_in_response_to_contains': input_statement.text,
+            'persona_not_startswith': 'bot:',
+            'page_size': self.search_page_size,
+        }
+        search_parameters.update(additional_parameters)
+        return (
+            statement for statement in self.chatbot.storage.filter(**search_parameters)
+            if statement.in_response_to and statement.confidence > 0
         )
 
     def search(
