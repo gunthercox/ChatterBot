@@ -22,11 +22,11 @@ class LogicAdapter(Adapter):
         Defaults to the value of ``Search.name``.
 
     :param maximum_similarity_threshold:
-        The maximum amount of similarity between two statement that is required
-        before the search process is halted. The search for a matching statement
-        will continue until a statement with a greater than or equal similarity
-        is found or the search set is exhausted. Defaults to the selected
-        comparison function's ``default_threshold``.
+        A confidence threshold used by the adapter and by the chatbot when
+        choosing whether to use a configured default response. For BestMatch,
+        response candidates at or above this threshold are eligible for
+        selection. Defaults to the selected comparison function's
+        ``default_threshold``, or 0.95 when no comparison function is used.
 
     :param response_selection_method:
           The a response selection method.
@@ -130,21 +130,22 @@ class LogicAdapter(Adapter):
         """
         raise self.AdapterMethodNotImplementedError()
 
-    def get_default_response(self, input_statement: Statement) -> Statement:
+    def get_default_response(self, input_statement: Statement, **filters) -> Statement:
         """
         This method is called when a logic adapter is unable to generate any
-        other meaningful response.
+        other meaningful response. Filters apply to random stored statements,
+        not to configured default responses or the input fallback.
         """
         if self.default_responses:
             response = choice(self.default_responses)
         else:
             try:
-                response = self.chatbot.storage.get_random()
+                response = self.chatbot.storage.get_random(**filters)
             except StorageAdapter.EmptyDatabaseException:
                 response = input_statement
 
         self.chatbot.logger.info(
-            'No known response to the input was found. Selecting a random response.'
+            'No known response to the input was found. Using fallback response "%s".', response.text
         )
 
         # Set confidence to zero because a random response is selected
