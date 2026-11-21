@@ -123,9 +123,9 @@ class MongoDatabaseAdapter(StorageAdapter):
                     '$eq': text
                 }
             exclude_word_regex = '|'.join([
-                '.*{}.*'.format(word) for word in exclude_text_words
+                '.*{}.*'.format(re.escape(word)) for word in exclude_text_words
             ])
-            kwargs['text']['$not'] = re.compile(exclude_word_regex)
+            kwargs['text']['$not'] = re.compile(exclude_word_regex, re.IGNORECASE)
 
         if persona_not_startswith:
             if 'persona' not in kwargs:
@@ -135,7 +135,7 @@ class MongoDatabaseAdapter(StorageAdapter):
                 kwargs['persona'] = {
                     '$eq': persona
                 }
-            kwargs['persona']['$not'] = re.compile('^bot:*')
+            kwargs['persona']['$not'] = re.compile('^' + re.escape(persona_not_startswith))
 
         if search_text_contains:
             or_regex = '|'.join([
@@ -239,10 +239,13 @@ class MongoDatabaseAdapter(StorageAdapter):
 
         return statement
 
-    def get_random(self):
+    def get_random(self, **filters):
         """
         Returns a random statement from the database
         """
+        if filters:
+            return self._get_random_from_statements(self.filter(**filters))
+
         count = self.count()
 
         if count < 1:

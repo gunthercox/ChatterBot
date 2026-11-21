@@ -1,5 +1,6 @@
 from collections.abc import Iterable as _Iterable
 import logging
+import random
 from typing import Any
 
 from chatterbot.conversation import Statement as _Statement
@@ -153,13 +154,28 @@ class StorageAdapter(object):
             'The `update` method is not implemented by this adapter.'
         )
 
-    def get_random(self):
+    def get_random(self, **filters):
         """
-        Returns a random statement from the database.
+        Return a random statement matching the storage filter parameters. With
+        filters, selection is uniform over the results returned by ``filter``.
+        The supported filters and search result limits depend on the adapter.
+
+        Raise ``NoMatchingStatementsException`` if filters match no statements.
+        This exception is a subclass of ``EmptyDatabaseException``.
         """
         raise self.AdapterMethodNotImplementedError(
             'The `get_random` method is not implemented by this adapter.'
         )
+
+    def _get_random_from_statements(self, statements):
+        selected = None
+        for index, statement in enumerate(statements, 1):
+            if random.randrange(index) == 0:
+                selected = statement
+
+        if selected is None:
+            raise self.NoMatchingStatementsException()
+        return selected
 
     def drop(self) -> None:
         """
@@ -263,6 +279,11 @@ class StorageAdapter(object):
         def __init__(self, message: str | None = None) -> None:
             default = 'The database currently contains no entries. At least one entry is expected. You may need to train your chat bot to populate your database.'
             super().__init__(message or default)
+
+    class NoMatchingStatementsException(EmptyDatabaseException):
+
+        def __init__(self):
+            super().__init__('No statements match the requested filters.')
 
     class AdapterMethodNotImplementedError(NotImplementedError):
         """
