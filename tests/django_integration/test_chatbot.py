@@ -109,7 +109,7 @@ class ChatBotTests(ChatterBotTestCase):
         self.assertEqual(second_response.confidence, 0)
         self.assertEqual(second_response.in_response_to, 'How are you?')
 
-        # Make sure that the second response was saved to the database
+        self.assertIn(second_response.text, ['Hi', 'Hello'])
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0].in_response_to, 'Hello')
 

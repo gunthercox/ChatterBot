@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from chatterbot.conversation import Statement
 from chatterbot.ext.sqlalchemy_app.models import Tag
 from chatterbot.storage.sql_storage import SQLStorageAdapter
+from tests.storage.filtered_random_cases import FilteredRandomCases
 
 
 class SQLStorageAdapterTestCase(TestCase):
@@ -32,7 +33,7 @@ class SQLStorageAdapterTestCase(TestCase):
         self.adapter.drop()
 
 
-class SQLStorageAdapterTests(SQLStorageAdapterTestCase):
+class SQLStorageAdapterTests(FilteredRandomCases, SQLStorageAdapterTestCase):
 
     def test_set_database_uri_none(self):
         adapter = SQLStorageAdapter(database_uri=None)

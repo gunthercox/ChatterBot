@@ -1,6 +1,29 @@
 from unittest import TestCase
 from chatterbot.storage import MongoDatabaseAdapter
 from chatterbot.conversation import Statement
+from tests.storage.filtered_random_cases import FilteredRandomCases
+
+
+class MongoFilteredRandomUnitTests(TestCase):
+
+    def test_filters_use_literal_case_insensitive_exclusions(self):
+        from unittest.mock import Mock
+        from chatterbot.storage import StorageAdapter
+
+        adapter = MongoDatabaseAdapter.__new__(MongoDatabaseAdapter)
+        adapter.statements = Mock()
+        adapter.statements.find.return_value.batch_size.return_value = []
+
+        with self.assertRaises(StorageAdapter.NoMatchingStatementsException):
+            adapter.get_random(exclude_text_words=['c++', 'forbidden'], persona_not_startswith='avoid:')
+
+        query = adapter.statements.find.call_args.args[0]
+        exclusion = query['text']['$not']
+        self.assertIsNotNone(exclusion.search('C++ syntax'))
+        self.assertIsNotNone(exclusion.search('FORBIDDEN text'))
+        self.assertIsNone(exclusion.search('C plus plus is safe'))
+        self.assertIsNotNone(query['persona']['$not'].search('avoid:bot'))
+        self.assertIsNone(query['persona']['$not'].search('bot:'))
 
 
 class MongoAdapterTestCase(TestCase):
@@ -57,7 +80,7 @@ class MongoAdapterTestCase(TestCase):
         self.adapter.drop()
 
 
-class MongoDatabaseAdapterTestCase(MongoAdapterTestCase):
+class MongoDatabaseAdapterTestCase(FilteredRandomCases, MongoAdapterTestCase):
 
     def test_count_returns_zero(self):
         """
