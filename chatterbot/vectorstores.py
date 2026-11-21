@@ -21,6 +21,7 @@ class RedisVectorStore(LangChainRedisVectorStore):
         k=4,
         filter=None,
         sort_by=None,
+        offset=0,
     ) -> list[Document]:
         """
         Return docs based on the provided query.
@@ -53,6 +54,7 @@ class RedisVectorStore(LangChainRedisVectorStore):
             filter_expression=filter,
             sort_by=sort_by,
         )
+        query.paging(offset, k)
 
         try:
             results = self._index.query(query)
