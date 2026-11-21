@@ -5,6 +5,51 @@ from chatterbot.conversation import Statement
 from chatterbot.storage.redis import RedisVectorStorageAdapter
 
 
+class RedisStorageAdapterUnitTests(TestCase):
+
+    def test_drop_clears_index_without_dropping_it(self):
+        from unittest.mock import Mock
+
+        adapter = RedisVectorStorageAdapter.__new__(RedisVectorStorageAdapter)
+        adapter.vector_store = Mock()
+
+        adapter.drop()
+
+        adapter.vector_store.index.clear.assert_called_once_with()
+
+    def test_create_preserves_created_at(self):
+        from datetime import datetime, timezone
+        from unittest.mock import Mock
+
+        adapter = RedisVectorStorageAdapter.__new__(RedisVectorStorageAdapter)
+        adapter.vector_store = Mock()
+        stored_metadata = []
+        adapter.vector_store.add_texts.side_effect = lambda texts, metadata: (
+            stored_metadata.append(metadata[0].copy()) or ['chatterbot:statement']
+        )
+        created_at = datetime(2020, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+
+        statement = adapter.create(text='Hello', created_at=created_at)
+
+        self.assertEqual(statement.created_at, created_at)
+        self.assertEqual(
+            stored_metadata[0]['created_at'],
+            created_at.timestamp(),
+        )
+
+    def test_create_preserves_epoch_timestamp(self):
+        from datetime import datetime, timezone
+        from unittest.mock import Mock
+
+        adapter = RedisVectorStorageAdapter.__new__(RedisVectorStorageAdapter)
+        adapter.vector_store = Mock()
+        adapter.vector_store.add_texts.return_value = ['statement']
+
+        statement = adapter.create(text='Hello', created_at=0)
+
+        self.assertEqual(statement.created_at, datetime(1970, 1, 1, tzinfo=timezone.utc))
+
+
 @unittest.skipIf(
     sys.version_info >= (3, 14),
     'redisvl depends on pydantic v1 which is incompatible with Python 3.14+'
@@ -16,14 +61,17 @@ class RedisStorageAdapterTestCase(TestCase):
         """
         Instantiate the adapter before any tests in the test case run.
         """
-        from huggingface_hub import snapshot_download
-
-        # Download the model from Hugging Face before running the tests
-        snapshot_download(repo_id='sentence-transformers/all-mpnet-base-v2', repo_type='model')
+        from uuid import uuid4
 
         cls.adapter = RedisVectorStorageAdapter(
-            database_uri='redis://localhost:6379/0'
+            database_uri='redis://localhost:6379/0',
+            index_name='chatterbot_test_' + uuid4().hex,
         )
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.adapter.vector_store.index.delete(drop=True)
+        cls.adapter.close()
 
     def tearDown(self):
         """
@@ -33,6 +81,18 @@ class RedisStorageAdapterTestCase(TestCase):
 
 
 class RedisStorageAdapterTests(RedisStorageAdapterTestCase):
+
+    def test_random_ignores_unrelated_keys(self):
+        from unittest.mock import patch
+
+        self.adapter.create(text='Known statement')
+        with patch.object(self.adapter.vector_store.index.client, 'randomkey', return_value=b'unrelated'):
+            self.assertEqual(self.adapter.get_random().text, 'Known statement')
+
+    def test_remove_by_text(self):
+        self.adapter.create(text='Remove me')
+        self.adapter.remove('Remove me')
+        self.assertEqual(self.adapter.count(), 0)
 
     def test_count_returns_zero(self):
         """
@@ -124,6 +184,36 @@ class RedisStorageAdapterTests(RedisStorageAdapterTestCase):
 
 
 class RedisStorageAdapterFilterTests(RedisStorageAdapterTestCase):
+
+    def test_filter_in_response_to_none_excludes_responses(self):
+        self.adapter.create(text='First')
+        self.adapter.create(text='Second', in_response_to='First')
+        self.assertEqual([item.text for item in self.adapter.filter(in_response_to=None)], ['First'])
+
+    def test_filter_text_is_exact(self):
+        self.adapter.create(text='Hello there')
+        self.adapter.create(text='Hello there friend')
+        self.assertEqual([item.text for item in self.adapter.filter(text='Hello there')], ['Hello there'])
+
+    def test_filter_search_fields_are_exact(self):
+        self.adapter.create(text='Hello', in_response_to='Question')
+        self.adapter.create(text='Other', in_response_to='Another question')
+
+        self.assertEqual([item.text for item in self.adapter.filter(search_text='Hello')], ['Hello'])
+        self.assertEqual([item.text for item in self.adapter.filter(search_in_response_to='Question')], ['Hello'])
+        statement = self.adapter.filter(text='Hello')[0]
+        self.assertEqual(statement.search_text, 'Hello')
+        self.assertEqual(statement.search_in_response_to, 'Question')
+
+    def test_exact_filter_reads_past_first_page(self):
+        from datetime import datetime, timedelta, timezone
+
+        created_at = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        for offset, text in enumerate(['First', 'Second', 'Third']):
+            self.adapter.create(text=text, created_at=created_at + timedelta(seconds=offset))
+
+        results = self.adapter.filter(text='Third', order_by=['created_at'], page_size=1)
+        self.assertEqual([result.text for result in results], ['Third'])
 
     def test_filter_text_no_matches(self):
         self.adapter.create(
@@ -301,6 +391,99 @@ class RedisOrderingTests(RedisStorageAdapterTestCase):
         self.assertEqual(len(results), 2)
         self.assertEqual(statement_a.text, results[0].text)
         self.assertEqual(statement_b.text, results[1].text)
+
+
+class RedisChatBotIntegrationTests(RedisStorageAdapterTestCase):
+
+    def test_redis_example(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from examples.redis_example import main
+
+        output = StringIO()
+        with redirect_stdout(output):
+            main(index_name=self.adapter.vector_store.config.index_name)
+
+        self.assertEqual(output.getvalue().strip(), 'Hello! How can I help you?')
+
+    def test_semantic_search_respects_response_filters(self):
+        from chatterbot import ChatBot
+
+        bot = ChatBot(
+            'Redis integration test',
+            storage_adapter='chatterbot.storage.RedisVectorStorageAdapter',
+            index_name=self.adapter.vector_store.config.index_name,
+            read_only=True,
+            excluded_words=['forbidden'],
+        )
+        self.addCleanup(bot.storage.close)
+        bot.storage.create(text='forbidden response', in_response_to='Hello', tags=['wanted'])
+        bot.storage.create(text='unwanted response', in_response_to='Hello', tags=['unwanted'])
+        bot.storage.create(text='allowed response', in_response_to='Hello', tags=['wanted'])
+
+        response = bot.get_response('Hello', additional_response_selection_parameters={'tags': ['wanted']})
+
+        self.assertEqual(response.text, 'allowed response')
+
+    def test_semantic_search_does_not_fall_back_to_excluded_record(self):
+        from chatterbot import ChatBot
+
+        bot = ChatBot(
+            'Redis integration test',
+            storage_adapter='chatterbot.storage.RedisVectorStorageAdapter',
+            index_name=self.adapter.vector_store.config.index_name,
+            read_only=True,
+            excluded_words=['forbidden'],
+        )
+        self.addCleanup(bot.storage.close)
+        bot.storage.create(text='forbidden response', in_response_to='Hello')
+
+        self.assertEqual(bot.get_response('Hello').text, 'Hello')
+
+    def test_trained_chatbot_persists_conversation(self):
+        from chatterbot import ChatBot
+        from chatterbot.trainers import ListTrainer
+
+        bot = ChatBot(
+            'Redis integration test',
+            storage_adapter='chatterbot.storage.RedisVectorStorageAdapter',
+            index_name=self.adapter.vector_store.config.index_name,
+        )
+        self.addCleanup(bot.storage.close)
+        ListTrainer(bot, show_training_progress=False).train(['Hello', 'Hello back'])
+
+        response = bot.get_response('Hello', conversation='integration')
+
+        self.assertEqual(response.text, 'Hello back')
+        self.assertGreater(response.confidence, 0.99)
+        self.assertEqual(bot.get_latest_response('integration').text, 'Hello back')
+        self.assertEqual(self.adapter.count(), 4)
+
+        second_bot = ChatBot(
+            'Redis integration test',
+            storage_adapter='chatterbot.storage.RedisVectorStorageAdapter',
+            index_name=self.adapter.vector_store.config.index_name,
+            read_only=True,
+        )
+        self.addCleanup(second_bot.storage.close)
+        self.assertEqual(second_bot.get_response('Hello').text, 'Hello back')
+
+    def test_latest_response_after_multiple_turns(self):
+        from chatterbot import ChatBot
+
+        bot = ChatBot(
+            'Redis integration test',
+            storage_adapter='chatterbot.storage.RedisVectorStorageAdapter',
+            index_name=self.adapter.vector_store.config.index_name,
+        )
+        self.addCleanup(bot.storage.close)
+        bot.storage.create(text='Hello back', in_response_to='Hello')
+
+        for _ in range(4):
+            response = bot.get_response('Hello', conversation='multiple-turns')
+
+        self.assertEqual(bot.get_latest_response('multiple-turns').text, response.text)
+        self.assertEqual(len(bot.storage.filter(conversation='multiple-turns')), 8)
 
     def test_order_by_created_at(self):
         from datetime import datetime, timedelta
