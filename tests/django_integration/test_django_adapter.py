@@ -472,6 +472,28 @@ class StorageAdapterUpdateTests(DjangoAdapterTestCase):
     Tests for the update function of the storage adapter.
     """
 
+    def test_update_inserts_plain_statement(self):
+        statement = StatementObject(
+            text='Testing', persona='user:test', tags=['example']
+        )
+
+        self.adapter.update(statement)
+
+        stored, = self.adapter.filter(text='Testing')
+        self.assertEqual(stored.persona, 'user:test')
+        self.assertEqual(stored.get_tags(), ['example'])
+
+    def test_update_modifies_plain_statement_with_id(self):
+        stored = self.adapter.create(text='Before', tags=['existing'])
+        statement = StatementObject(id=stored.id, text='After', tags=['new'])
+
+        self.adapter.update(statement)
+
+        updated, = self.adapter.filter()
+        self.assertEqual(updated.id, stored.id)
+        self.assertEqual(updated.text, 'After')
+        self.assertCountEqual(updated.get_tags(), ['existing', 'new'])
+
     def test_update_adds_tags(self):
         statement = self.adapter.create(text='Testing')
         statement.add_tags('a', 'b')

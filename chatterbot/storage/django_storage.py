@@ -188,28 +188,14 @@ class DjangoStorageAdapter(StorageAdapter):
 
     def update(self, statement):
         """
-        Update the provided statement.
+        Save the provided statement, creating it if it does not exist.
         """
         Statement = self.get_model('statement')
-        Tag = self.get_model('tag')
 
-        if hasattr(statement, 'id'):
-            statement.save(using=self.database)
-        else:
-            statement = Statement.objects.using(self.database).create(
-                text=statement.text,
-                search_text=statement.search_text,
-                conversation=statement.conversation,
-                in_response_to=statement.in_response_to,
-                search_in_response_to=statement.search_in_response_to or '',
-                created_at=statement.created_at
-            )
+        if not isinstance(statement, Statement):
+            return self.create(**statement.serialize())
 
-        for _tag in statement.tags.all():
-            tag, _ = Tag.objects.using(self.database).get_or_create(name=_tag)
-
-            statement.tags.add(tag)
-
+        statement.save(using=self.database)
         return statement
 
     def get_random(self):
