@@ -39,7 +39,7 @@ class BestMatch(LogicAdapter):
         response_parameters['exclude_text_words'] = (
             list(response_parameters.get('exclude_text_words') or []) + list(self.excluded_words or [])
         )
-        response_parameters['persona_not_startswith'] = 'bot:'
+        response_parameters.setdefault('persona_not_startswith', 'bot:')
 
         candidates = list(self.search_algorithm.find_responses(input_statement, **response_parameters))
         if not candidates:

@@ -99,6 +99,21 @@ class BestMatchTestCase(ChatBotTestCase):
 
         self.assertEqual(response.text, 'Allowed response')
 
+    def test_caller_persona_prefix_overrides_default(self):
+        self._create_with_search_text(
+            text='Excluded response', in_response_to='Hello', persona='avoid:guest'
+        )
+        self._create_with_search_text(
+            text='Allowed response', in_response_to='Hello', persona='bot:trusted'
+        )
+
+        response = self.adapter.process(
+            self._add_search_text(text='Hello'),
+            {'persona_not_startswith': 'avoid:'},
+        )
+
+        self.assertEqual(response.text, 'Allowed response')
+
     def test_combines_recent_and_requested_response_exclusions(self):
         from unittest.mock import patch
 
