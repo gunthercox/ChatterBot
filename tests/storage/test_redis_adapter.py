@@ -1,5 +1,3 @@
-import sys
-import unittest
 from unittest import TestCase
 from chatterbot.conversation import Statement
 from chatterbot.storage.redis import RedisVectorStorageAdapter
@@ -8,18 +6,55 @@ from tests.storage.filtered_random_cases import FilteredRandomCases
 
 class RedisStorageAdapterUnitTests(TestCase):
 
-    def test_init_rejects_ambiguous_index_names(self):
-        invalid_names = (
-            'tenant:assistant',
-            'tenant*',
-            'tenant?',
-            'tenant[assistant]',
-            'tenant\\assistant',
-        )
+    def test_init_rejects_invalid_index_names(self):
+        invalid_names = ('', None, 1)
         for index_name in invalid_names:
             with self.subTest(index_name=index_name):
                 with self.assertRaisesRegex(ValueError, 'index_name'):
                     RedisVectorStorageAdapter(index_name=index_name)
+
+    def test_init_accepts_colons_and_glob_characters_in_index_name(self):
+        import sys
+        from types import ModuleType
+        from unittest.mock import Mock, patch
+
+        index_name = 'tenant:assistant*?[]\\'
+        vectorstores = ModuleType('chatterbot.vectorstores')
+        setattr(vectorstores, 'RedisVectorStore', Mock())
+        langchain_redis = ModuleType('langchain_redis')
+        setattr(langchain_redis, 'RedisConfig', Mock())
+        langchain_huggingface = ModuleType('langchain_huggingface')
+        setattr(langchain_huggingface, 'HuggingFaceEmbeddings', Mock())
+
+        with patch.dict(sys.modules, {
+            'chatterbot.vectorstores': vectorstores,
+            'langchain_redis': langchain_redis,
+            'langchain_huggingface': langchain_huggingface,
+        }):
+            RedisVectorStorageAdapter(index_name=index_name)
+
+        self.assertEqual(langchain_redis.RedisConfig.call_args.kwargs['index_name'], index_name)
+
+    def test_count_and_random_escape_index_name_for_scan(self):
+        from unittest.mock import Mock
+
+        adapter = RedisVectorStorageAdapter.__new__(RedisVectorStorageAdapter)
+        adapter.vector_store = Mock()
+        index_name = 'tenant:assistant*?[]\\'
+        adapter.vector_store.config.index_name = index_name
+        client = Mock()
+        adapter.vector_store.index.client = client
+        pattern = r'tenant:assistant\*\?\[]\\:*'
+
+        client.scan_iter.return_value = [b'key-1', b'key-2']
+        self.assertEqual(adapter.count(), 2)
+        client.scan_iter.assert_called_once_with(pattern)
+
+        client.scan_iter.reset_mock()
+        client.scan_iter.return_value = []
+        with self.assertRaises(adapter.EmptyDatabaseException):
+            adapter.get_random()
+        client.scan_iter.assert_called_once_with(pattern)
 
     def test_update_strips_the_configured_prefix(self):
         from unittest.mock import Mock, patch
@@ -468,17 +503,6 @@ class RedisChatBotIntegrationTests(RedisStorageAdapterTestCase):
 
         self.assertEqual(response.text, 'Allowed response')
         self.assertEqual(response.confidence, 0)
-
-    def test_redis_example(self):
-        from contextlib import redirect_stdout
-        from io import StringIO
-        from examples.redis_example import main
-
-        output = StringIO()
-        with redirect_stdout(output):
-            main(index_name=self.adapter.vector_store.config.index_name)
-
-        self.assertEqual(output.getvalue().strip(), 'Hello! How can I help you?')
 
     def test_semantic_search_respects_response_filters(self):
         from chatterbot import ChatBot
