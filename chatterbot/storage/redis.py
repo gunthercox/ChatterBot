@@ -5,6 +5,17 @@ from chatterbot.storage import StorageAdapter
 from chatterbot.conversation import Statement as StatementObject
 
 
+_REDIS_GLOB_METACHARACTERS = frozenset(r'\*?[')
+
+
+def _redis_index_key_scan_pattern(index_name):
+    escaped_index_name = ''.join(
+        '\\' + character if character in _REDIS_GLOB_METACHARACTERS else character
+        for character in index_name
+    )
+    return f'{escaped_index_name}:*'
+
+
 class RedisVectorStorageAdapter(StorageAdapter):
     """
     .. warning:: BETA feature (Released March, 2025): this storage adapter is new
@@ -21,7 +32,6 @@ class RedisVectorStorageAdapter(StorageAdapter):
     :type database_uri: str
 
     :keyword index_name: Redis search index and key prefix. Defaults to 'chatterbot'.
-        Must not contain a colon or Redis glob metacharacters.
     :type index_name: str
 
     :keyword embedding_model: The name of the embedding model to use.
@@ -90,10 +100,6 @@ class RedisVectorStorageAdapter(StorageAdapter):
         index_name = kwargs.get('index_name', 'chatterbot')
         if not isinstance(index_name, str) or not index_name:
             raise ValueError('Redis index_name must be a non-empty string.')
-        if any(character in index_name for character in (':', '*', '?', '[', ']', '\\')):
-            raise ValueError(
-                'Redis index_name must not contain a colon or Redis glob metacharacters.'
-            )
 
         from chatterbot.vectorstores import RedisVectorStore
         from langchain_redis import RedisConfig
@@ -285,7 +291,7 @@ class RedisVectorStorageAdapter(StorageAdapter):
 
         # Count only keys matching the ChatterBot index prefix
         count = 0
-        for _ in client.scan_iter(f'{index_name}:*'):
+        for _ in client.scan_iter(_redis_index_key_scan_pattern(index_name)):
             count += 1
         return count
 
@@ -574,7 +580,8 @@ class RedisVectorStorageAdapter(StorageAdapter):
         client = self.vector_store.index.client
 
         random_key = None
-        for index, key in enumerate(client.scan_iter(f'{self.vector_store.config.index_name}:*'), 1):
+        pattern = _redis_index_key_scan_pattern(self.vector_store.config.index_name)
+        for index, key in enumerate(client.scan_iter(pattern), 1):
             if random.randrange(index) == 0:
                 random_key = key
 

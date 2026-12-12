@@ -87,7 +87,8 @@ dev = [
     "openai"
 ]
 redis = [
-    "redis[hiredis]>=8.0,<8.3",
+    "redis[hiredis]>=5.2.1,<6.0; python_version >= '3.14'",
+    "redis[hiredis]>=8.0,<8.3; python_version < '3.14'",
     "langchain-redis<=0.3.1",
     "langchain-huggingface>=0.1.2,<1.4.0",
     "accelerate>=1.6.0,<1.17",
