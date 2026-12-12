@@ -140,6 +140,52 @@ class RedisStorageAdapterUnitTests(TestCase):
 
         self.assertEqual(statement.created_at, datetime(1970, 1, 1, tzinfo=timezone.utc))
 
+    def test_query_search_does_not_depend_on_parent_document_helper(self):
+        from types import SimpleNamespace
+        from typing import cast
+        from unittest.mock import MagicMock, Mock, patch
+
+        from langchain_redis import RedisConfig
+        from chatterbot.vectorstores import RedisVectorStore
+
+        vector_store = object.__new__(RedisVectorStore)
+        vector_store.config = cast(
+            RedisConfig,
+            SimpleNamespace(
+                content_field='text',
+                embedding_field='vector',
+                id_field='id',
+            ),
+        )
+        vector_store._index = MagicMock()
+        parent_helper = Mock(side_effect=AssertionError('parent helper must not run'))
+        setattr(vector_store, '_prepare_docs_full', parent_helper)
+        vector_store._index.schema.fields = {}
+        vector_store._index.query.return_value = [{'id': 'statement-1'}]
+        vector_store._index.client.pipeline.return_value.__enter__.return_value.execute.return_value = [
+            {
+                'id': 'statement-1',
+                'text': 'Hello',
+                'in_response_to': 'Hi',
+                'vector': b'embedding',
+            }
+        ]
+
+        with patch('chatterbot.vectorstores.FilterQuery'), patch(
+            'chatterbot.vectorstores.convert_bytes',
+            side_effect=lambda documents: documents,
+        ):
+            documents = vector_store.query_search()
+
+        parent_helper.assert_not_called()
+        self.assertEqual(len(documents), 1)
+        self.assertEqual(documents[0].id, 'statement-1')
+        self.assertEqual(documents[0].page_content, 'Hello')
+        self.assertEqual(
+            documents[0].metadata,
+            {'id': 'statement-1', 'in_response_to': 'Hi'},
+        )
+
 
 class RedisStorageAdapterTestCase(TestCase):
 

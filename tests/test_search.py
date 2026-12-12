@@ -1,3 +1,4 @@
+from unittest.mock import patch, MagicMock
 from tests.base_case import ChatBotTestCase
 from chatterbot.conversation import Statement
 from chatterbot.search import TextSearch, IndexedTextSearch, SemanticVectorSearch
@@ -64,7 +65,6 @@ class SearchTestCase(ChatBotTestCase):
                 self.assertEqual([result.confidence for result in results], [1, 1])
 
     def test_vector_find_responses_keeps_all_scored_candidates(self):
-        from unittest.mock import patch
 
         results = [
             Statement(text='First', in_response_to='Hello', confidence=0.9),
@@ -172,7 +172,6 @@ class IndexedTextSearchComparisonFunctionLevenshteinDistanceComparisonTests(Chat
         self.assertEqual(results[0].confidence, 1)
 
     def test_confidence_half_match(self):
-        from unittest.mock import MagicMock
 
         # Assume that the storage adapter returns a partial match
         self.chatbot.storage.filter = MagicMock(return_value=[
@@ -186,7 +185,6 @@ class IndexedTextSearchComparisonFunctionLevenshteinDistanceComparisonTests(Chat
         self.assertEqual(results[0].confidence, 0.5, msg=results)
 
     def test_confidence_no_match(self):
-        from unittest.mock import MagicMock
 
         # Assume that the storage adapter returns a partial match
         self.search_algorithm.chatbot.storage.filter = MagicMock(return_value=[
@@ -290,7 +288,6 @@ class TextSearchComparisonFunctionLevenshteinDistanceComparisonTests(ChatBotTest
         self.assertEqual(results[0].confidence, 1)
 
     def test_confidence_half_match(self):
-        from unittest.mock import MagicMock
 
         # Assume that the storage adapter returns a partial match
         self.chatbot.storage.filter = MagicMock(return_value=[
@@ -304,7 +301,6 @@ class TextSearchComparisonFunctionLevenshteinDistanceComparisonTests(ChatBotTest
         self.assertEqual(results[0].confidence, 0.5)
 
     def test_confidence_no_match(self):
-        from unittest.mock import MagicMock
 
         # Assume that the storage adapter returns a partial match
         self.search_algorithm.chatbot.storage.filter = MagicMock(return_value=[
