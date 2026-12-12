@@ -64,8 +64,8 @@ classifiers = [
 ]
 dependencies = [
     "mathparse>=0.2,<0.3",
-    "python-dateutil>=2.9,<2.10",
-    "sqlalchemy>=2.0,<2.1",
+    "python-dateutil>=2.9,<4.0",
+    "sqlalchemy>=2.0,<2.2",
     "spacy>=3.8,<3.9",
     "tqdm",
 ]
@@ -87,9 +87,9 @@ dev = [
     "openai"
 ]
 redis = [
-    "redis[hiredis]>=8.0,<8.2",
+    "redis[hiredis]>=8.0,<8.3",
     "langchain-redis<=0.3.1",
-    "langchain-huggingface>=0.1.2,<1.3.0",
+    "langchain-huggingface>=0.1.2,<1.4.0",
     "accelerate>=1.6.0,<1.17",
     "sentence-transformers>=4.0.2,<6.4.0",
 ]
