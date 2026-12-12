@@ -94,7 +94,7 @@ class DjangoStorageAdapterTests(FilteredRandomCases, DjangoAdapterTestCase):
     def test_get_random_no_data(self):
         from chatterbot.storage import StorageAdapter
 
-        with self.assertRaises(StorageAdapter.EmptyDatabaseException):
+        with self.assertRaises(StorageAdapter.NoMatchingStatementsException):
             self.adapter.get_random()
 
     def test_filter_by_text_multiple_results(self):

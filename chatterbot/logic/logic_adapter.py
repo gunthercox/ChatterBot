@@ -22,11 +22,14 @@ class LogicAdapter(Adapter):
         Defaults to the value of ``Search.name``.
 
     :param maximum_similarity_threshold:
-        A confidence threshold used by the adapter and by the chatbot when
-        choosing whether to use a configured default response. For BestMatch,
-        response candidates at or above this threshold are eligible for
-        selection. Defaults to the selected comparison function's
-        ``default_threshold``, or 0.95 when no comparison function is used.
+        A score cutoff for deciding whether a match is strong enough. For
+        BestMatch, responses scoring at or above this value are considered for
+        selection; if none reach it, the highest-scoring response or tied
+        responses are still considered. When a default response is configured,
+        this value also determines whether the chatbot uses a match instead of
+        the default. Scores depend on the search method and are not probabilities.
+        Defaults to the selected comparison function's ``default_threshold``,
+        or 0.95 when no comparison function is used.
 
     :param response_selection_method:
           The a response selection method.
@@ -133,8 +136,7 @@ class LogicAdapter(Adapter):
     def get_default_response(self, input_statement: Statement, **filters) -> Statement:
         """
         This method is called when a logic adapter is unable to generate any
-        other meaningful response. Filters apply to random stored statements,
-        not to configured default responses or the input fallback.
+        other meaningful response.
         """
         if self.default_responses:
             response = choice(self.default_responses)

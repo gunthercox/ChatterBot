@@ -52,7 +52,7 @@ class RedisStorageAdapterUnitTests(TestCase):
 
         client.scan_iter.reset_mock()
         client.scan_iter.return_value = []
-        with self.assertRaises(adapter.EmptyDatabaseException):
+        with self.assertRaises(adapter.NoMatchingStatementsException):
             adapter.get_random()
         client.scan_iter.assert_called_once_with(pattern)
 
@@ -216,11 +216,25 @@ class RedisStorageAdapterTestCase(TestCase):
 class RedisStorageAdapterTests(FilteredRandomCases, RedisStorageAdapterTestCase):
 
     def test_random_ignores_unrelated_keys(self):
+        from typing import Any, cast
         from unittest.mock import patch
+        from uuid import uuid4
 
         self.adapter.create(text='Known statement')
-        with patch.object(self.adapter.vector_store.index.client, 'randomkey', return_value=b'unrelated'):
-            self.assertEqual(self.adapter.get_random().text, 'Known statement')
+        client = cast(Any, self.adapter.vector_store.index.client)
+        unrelated_key = f'unrelated:{uuid4().hex}'
+        client.hset(unrelated_key, mapping={'text': 'Unrelated statement'})
+
+        try:
+            with patch.object(client, 'scan_iter', wraps=client.scan_iter) as scan_iter:
+                random_statement = self.adapter.get_random()
+            scan_iter.assert_called_once_with(
+                f'{self.adapter.vector_store.config.index_name}:*'
+            )
+        finally:
+            client.delete(unrelated_key)
+
+        self.assertEqual(random_statement.text, 'Known statement')
 
     def test_remove_by_text(self):
         self.adapter.create(text='Remove me')
@@ -301,7 +315,7 @@ class RedisStorageAdapterTests(FilteredRandomCases, RedisStorageAdapterTestCase)
     def test_get_random_no_data(self):
         from chatterbot.storage import StorageAdapter
 
-        with self.assertRaises(StorageAdapter.EmptyDatabaseException):
+        with self.assertRaises(StorageAdapter.NoMatchingStatementsException):
             self.adapter.get_random()
 
     def test_remove(self):
