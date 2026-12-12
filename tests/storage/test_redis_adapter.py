@@ -8,6 +8,40 @@ from tests.storage.filtered_random_cases import FilteredRandomCases
 
 class RedisStorageAdapterUnitTests(TestCase):
 
+    def test_init_rejects_ambiguous_index_names(self):
+        invalid_names = (
+            'tenant:assistant',
+            'tenant*',
+            'tenant?',
+            'tenant[assistant]',
+            'tenant\\assistant',
+        )
+        for index_name in invalid_names:
+            with self.subTest(index_name=index_name):
+                with self.assertRaisesRegex(ValueError, 'index_name'):
+                    RedisVectorStorageAdapter(index_name=index_name)
+
+    def test_update_strips_the_configured_prefix(self):
+        from unittest.mock import Mock, patch
+
+        class FakeDocument:
+            def __init__(self, *, page_content, metadata):
+                self.page_content = page_content
+                self.metadata = metadata
+
+        adapter = RedisVectorStorageAdapter.__new__(RedisVectorStorageAdapter)
+        adapter.vector_store = Mock()
+        adapter.vector_store.config.key_prefix = 'tenant:assistant'
+
+        with patch.object(adapter, 'get_statement_model', return_value=FakeDocument):
+            adapter.update(Statement(text='Updated', id='tenant:assistant:statement'))
+
+        adapter.vector_store.delete.assert_called_once_with(ids=['statement'])
+        self.assertEqual(
+            adapter.vector_store.add_texts.call_args.kwargs['keys'],
+            ['statement'],
+        )
+
     def test_filtered_random_reads_past_first_batch(self):
         from unittest.mock import Mock
 
@@ -72,10 +106,6 @@ class RedisStorageAdapterUnitTests(TestCase):
         self.assertEqual(statement.created_at, datetime(1970, 1, 1, tzinfo=timezone.utc))
 
 
-@unittest.skipIf(
-    sys.version_info >= (3, 14),
-    'redisvl depends on pydantic v1 which is incompatible with Python 3.14+'
-)  # TODO: Remove this skip when redisvl supports pydantic v2 and Python 3.14+
 class RedisStorageAdapterTestCase(TestCase):
 
     @classmethod
