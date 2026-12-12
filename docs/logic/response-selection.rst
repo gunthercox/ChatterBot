@@ -2,14 +2,15 @@
 How logic adapters select a response
 ====================================
 
-A typical logic adapter designed to return a response to
-an input statement will use two main steps to do this.
-The first step involves searching the database for a known
-statement that matches or closely matches the input statement.
-Once a match is selected, the second step involves selecting a
-known response to the selected match. Frequently, there will
-be a number of existing statements that are responses to the
-known match.
+A typical logic adapter designed to return a response to an input statement uses
+two main steps. First, it searches stored statements for one that matches or
+closely matches the input. Once a match is selected, it chooses a known response
+to that match. There may be several existing statements that serve as responses.
+
+For ``BestMatch``, the matching responses are ordered by confidence. Responses
+at or above ``maximum_similarity_threshold`` are eligible; if none meet it, only
+the highest-scoring response or tied responses are passed to the configured
+response selection method.
 
 To help with the selection of the response, several methods
 are built into ChatterBot for selecting a response from the

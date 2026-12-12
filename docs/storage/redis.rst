@@ -4,7 +4,7 @@ Redis Vector Storage Adapter
 .. note::
 
    **(December, 2025)**:
-   The ``RedisVectorStorageAdapter`` is new and experimental functionality introduced as a "beta" feature. Its functionality might not yet be fully stable and is subject to change in future releases.
+   The ``RedisVectorStorageAdapter`` is new and experimental functionality introduced as a "beta" feature. Its functionality mightnot yet be fully stable and is subject to change in future releases.
 
 .. meta::
    :description: Redis vector storage for ChatterBot: semantic similarity search, vector embeddings, AI-powered contextual responses with HuggingFace transformers
@@ -18,20 +18,19 @@ Redis Vector Storage Adapter
     Imaged used in accordance with the Redis Trademark Policy
     https://redis.io/legal/trademark-policy/
 
-The ``RedisVectorStorageAdapter`` enables advanced **semantic similarity search** for ChatterBot using Redis® as a :term:`vector database`.
-Unlike traditional keyword-based storage adapters, this adapter uses **vector embeddings** and **cosine similarity** to understand conversational context and find semantically related responses.
+The ``RedisVectorStorageAdapter`` enables semantic similarity search for ChatterBot using Redis® as a :term:`vector database`.
+Unlike SQL text search, it embeds each statement's ``in_response_to`` text and searches those vectors using cosine distance.
 
 **Key Features:**
 
 - **Semantic Understanding**: Matches responses based on meaning, not just keywords
-- **Vector Embeddings**: Uses HuggingFace ``sentence-transformers/all-mpnet-base-v2`` model for state-of-the-art text encoding
-- **Confidence Scoring**: Returns similarity scores (0.0-1.0) based on vector distance for intelligent response ranking
+- **Vector Embeddings**: Uses HuggingFace ``sentence-transformers/all-mpnet-base-v2`` by default
+- **Confidence Scoring**: Adds a distance-derived value from 0.0 to 1.0; this is a heuristic, not a calibrated probability
 - **Performance Optimized**: Automatic NoOpTagger eliminates unnecessary spaCy processing overhead
-- **Context-Aware Responses**: Finds conversationally appropriate responses even when exact words differ
+- **Context-Aware Responses**: Can retrieve responses for semantically similar inputs with different wording; results depend on the model and stored data
 
-Vectors are mathematical representations of text (multi-dimensional embeddings) that capture semantic meaning.
-The adapter calculates similarity between text by measuring the **cosine distance** between their vector representations,
-allowing ChatterBot to understand that "How are you?" is similar to "How's it going?" even with different words.
+Vectors are mathematical representations of text (multi-dimensional embeddings) that capture semantic relationships.
+The adapter compares an input vector with vectors for stored ``in_response_to`` text using **cosine distance**.
 
 For example, consider the following words:
 
@@ -47,7 +46,11 @@ For example, consider the following words:
                 ●
             (Writing)
 
-The acts of "speaking" and "writing" are both forms of communication, so they are included in the same cluster, but they are somewhat opposite to each other. Both "poetry" and "rhyming" closely related, and in some cases might possibly be used as synonyms within the context of either types of speech or types of writing.
+The acts of "speaking" and "writing" are both forms of communication, so they
+are included in the same cluster, but they are somewhat opposite to each other.
+Both "poetry" and "rhyming" closely related, and in some cases might possibly
+be used as synonyms within the context of either types of speech or types of
+writing.
 
 Redis Setup
 -----------
@@ -61,9 +64,8 @@ installing ChatterBot. For example:
 
    pip install chatterbot[redis]
 
-You will also need to have a Redis server running, with the additional
-modules installed that enable searching using vectors. And easy way to
-run one locally is to use Docker:
+You will also need a Redis server with the RediSearch module and vector search
+support enabled. An easy way to run one locally is to use Docker:
 
 .. code-block:: yaml
    :caption: docker-compose.yml
@@ -103,17 +105,32 @@ To use the ``RedisVectorStorageAdapter`` you will need to provide the following 
          # database_uri='redis://localhost:6379/0'
    )
 
+The default Redis index name is ``chatterbot``. Set ``index_name`` to use a
+separate index, for example when running tests or maintaining independent
+chatbots. Chatbots using the same index must use the same embedding model, even
+when the models produce vectors of the same dimensions.
+
+.. code-block:: python
+
+   chatbot = ChatBot(
+       'Redis Bot',
+       storage_adapter='chatterbot.storage.RedisVectorStorageAdapter',
+       index_name='my_chatbot',
+   )
+
+
 Storage-Aware Architecture
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-The Redis adapter automatically configures ChatterBot for optimal performance with vector-based search:
+The Redis adapter selects settings for vector-based search:
 
 - **Automatic Tagger Selection**: Uses ``NoOpTagger`` instead of ``PosLemmaTagger`` to eliminate spaCy model loading overhead
 - **Semantic Vector Search**: Automatically selects ``SemanticVectorSearch`` algorithm instead of text-based comparison
 - **No Manual Configuration**: These optimizations are applied automatically when using the Redis adapter
 
-This "storage-aware" design means ChatterBot adapts its processing pipeline based on the storage adapter's capabilities,
-ensuring maximum performance and accuracy for vector-based semantic search.
+This "storage-aware" design adapts ChatterBot's processing pipeline to the
+storage adapter. Search quality and performance depend on the model, data,
+and Redis deployment.
 
 .. code-block:: python
 
@@ -125,7 +142,7 @@ ensuring maximum performance and accuracy for vector-based semantic search.
    # Automatically uses:
    # - NoOpTagger (no spaCy overhead)
    # - SemanticVectorSearch (vector similarity)
-   # - Confidence scores from cosine similarity
+   # - Confidence scores derived from cosine distance
 
 Semantic Search vs. Traditional Text Search
 -------------------------------------------
@@ -143,14 +160,14 @@ The Redis adapter uses **semantic vector search** instead of traditional pattern
      - POS-lemma bigram matching
      - 768-dimensional vector similarity
    * - Context Understanding
-     - Structural patterns only
-     - Deep semantic meaning
+     - Text and POS-lemma comparison
+     - Vector similarity between embedded contexts
    * - "How are you?" matches "How's it going?"
-     - ❌ No (different lemmas)
-     - ✅ Yes (similar meaning)
+     - Not guaranteed; depends on the text and comparison configuration
+     - May retrieve related responses; depends on the model and stored data
    * - Confidence Scoring
      - Levenshtein distance
-     - Cosine similarity (1 - distance/2)
+     - Distance-derived heuristic: ``max(0, 1 - distance / 2)``
    * - Processing Overhead
      - Requires spaCy models
      - No spaCy needed (NoOpTagger)
@@ -162,15 +179,17 @@ The Redis adapter uses **semantic vector search** instead of traditional pattern
 
 .. code-block:: python
 
-   # These inputs find similar responses despite different words:
+   # These inputs may retrieve related responses, depending on the model and
+   # the statements stored in the database:
    response1 = chatbot.get_response("What's the weather like?")
    response2 = chatbot.get_response("How's the climate today?")
-   # Both queries find weather-related responses due to semantic similarity
 
-   # Confidence scores help rank responses:
-   # - Vector distance 0.1 → confidence ~0.95 (very similar)
-   # - Vector distance 0.5 → confidence ~0.75 (somewhat similar)
-   # - Vector distance 1.0 → confidence ~0.50 (loosely related)
+   # Redis converts cosine distance to confidence with max(0, 1 - distance / 2):
+   # - Vector distance 0.1 -> confidence 0.95 (very similar)
+   # - Vector distance 0.5 -> confidence 0.75 (somewhat similar)
+   # - Vector distance 1.0 -> confidence 0.50 (loosely related)
+   # These labels are illustrative; confidence ranks candidates, not a
+   # probability of correctness. Results depend on the embedding model and data.
 
 Class Attributes
 ----------------
@@ -184,26 +203,25 @@ Performance Considerations
 **Vector Embedding Model**: By default, the Redis adapter uses ``sentence-transformers/all-mpnet-base-v2`` from HuggingFace:
 
 - **Dimensions**: 768-dimensional embeddings
-- **Model Size**: ~420MB (downloaded once, cached locally)
-- **Performance**: ~2000 sentences/second on CPU
-- **Quality**: State-of-the-art semantic similarity (as of 2025)
+- The model is downloaded on first use and cached locally. Download size, startup time, and inference speed depend on the model revision and hardware.
+- Redis stores FLOAT32 vectors by default. The raw vector data for a 768-dimensional embedding is about 3 KB per statement; Redis index structures and metadata add to actual memory use.
 
 **First-Time Setup**: The embedding model downloads automatically on first use:
 
 .. code-block:: python
 
-   # First initialization downloads model (~420MB)
+  # First initialization downloads the model if it is not cached locally
    chatbot = ChatBot('Bot', storage_adapter='chatterbot.storage.RedisVectorStorageAdapter')
    # Subsequent uses load from cache (fast startup)
 
-**Memory Usage**: Redis vector storage requires more memory than SQL due to embedding storage:
+**Index Compatibility**: Use the same embedding model for all documents in an index and for queries. When changing models, re-embed the existing statements and rebuild the index, even if the new model has the same number of dimensions. Models with different output dimensions need an index with a matching vector schema.
 
-- Each statement: ~3KB (768 floats × 4 bytes)
-- 10,000 statements: ~30MB vector data
-- Trade-off: Higher memory for better semantic understanding
+**Query Limits**: Vector searches consider at most 10,000 candidates. Exact text,
+input-context, and persona filters are checked after retrieving candidates, so
+selective filters can require additional searches on large indexes.
 
 Embedding Model Configuration
-------------------------------
+-----------------------------
 
 .. versionadded:: 1.2.8
    Support for configurable embedding models and providers.
@@ -228,7 +246,7 @@ Alternative HuggingFace Models
 
 Choose different models based on your requirements:
 
-**Fast/Lightweight Model** (for high-throughput applications):
+**Smaller Model** (for applications where lower-dimensional embeddings are useful):
 
 .. code-block:: python
 
@@ -239,9 +257,7 @@ Choose different models based on your requirements:
    )
    # Model: all-MiniLM-L6-v2
    # Dimensions: 384 (vs 768 default)
-   # Size: 80MB (vs 420MB default)
-   # Speed: 5x faster
-   # Quality: ~10% lower accuracy
+  # Model size and speed depend on the model revision and hardware.
 
 **Q&A Optimized Model** (for question-answering chatbots):
 
@@ -254,7 +270,7 @@ Choose different models based on your requirements:
    )
    # Model: multi-qa-mpnet-base-dot-v1
    # Trained specifically on Q&A datasets
-   # Better performance on question-answer pairs
+  # Designed for question-answering tasks; evaluate it with your data
 
 **Multilingual Model** (for multi-language support):
 
@@ -340,29 +356,33 @@ Model Selection Guide
      - Dimensions
      - Trade-offs
    * - General chatbot (default)
-     - ``all-mpnet-base-v2``
+     - ``sentence-transformers/all-mpnet-base-v2``
      - 768
-     - Best balance of speed and quality
+     - General-purpose 768-dimensional embeddings
    * - High-throughput / limited resources
      - ``all-MiniLM-L6-v2``
      - 384
-     - 5x faster, smaller size, slight quality loss
+     - Lower-dimensional embeddings; benchmark quality and speed for your workload
    * - Question-answering bot
      - ``multi-qa-mpnet-base-dot-v1``
      - 768
-     - Better Q&A performance, same size as default
+     - Q&A-oriented model; evaluate quality on your data
    * - Multilingual bot
      - ``paraphrase-multilingual-mpnet-base-v2``
      - 768
      - Supports 50+ languages, same size
    * - Cloud/Production (API)
      - OpenAI or Cohere
-     - 1024-1536
-     - Higher quality, costs money, requires API key
+     - Model-dependent
+     - Managed API; requires credentials and may incur usage costs
 
-**Example: Complete Configuration**
+The examples above show the supported provider and model configuration options. OpenAI and Cohere providers require their respective LangChain integration packages, which are not installed by the ``redis`` extra:
 
-See ``examples/redis_embedding_examples.py`` for complete working examples of all embedding configurations.
+.. code-block:: bash
+
+  pip install langchain-openai
+  # or
+  pip install langchain-cohere
 
 More on Vector Databases & Semantic Search
 -------------------------------------------
