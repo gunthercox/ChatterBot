@@ -1,26 +1,8 @@
-from datetime import datetime
+from datetime import datetime, timezone
 import json
-import re
+import random
 from chatterbot.storage import StorageAdapter
 from chatterbot.conversation import Statement as StatementObject
-
-
-def _escape_redis_special_characters(text):
-    """
-    Escape special characters in a string that are used in redis queries.
-
-    This function escapes characters that would interfere with the query syntax
-    used in the filter() method, specifically:
-    - Pipe (|) which is used as the OR operator when joining search terms
-    - Characters that could break the wildcard pattern matching
-    """
-    from redisvl.query.filter import TokenEscaper
-
-    # Remove space (last character) and add pipe
-    escape_pattern = TokenEscaper.DEFAULT_ESCAPED_CHARS.rstrip(' ]') + r'\|]'
-
-    escaper = TokenEscaper(escape_chars_re=re.compile(escape_pattern))
-    return escaper.escape(text)
 
 
 class RedisVectorStorageAdapter(StorageAdapter):
@@ -37,6 +19,10 @@ class RedisVectorStorageAdapter(StorageAdapter):
     :keyword database_uri: eg: redis://localhost:6379/0',
         The database_uri can be specified to choose a redis instance.
     :type database_uri: str
+
+    :keyword index_name: Redis search index and key prefix. Defaults to 'chatterbot'.
+        Must not contain a colon or Redis glob metacharacters.
+    :type index_name: str
 
     :keyword embedding_model: The name of the embedding model to use.
         Default: 'sentence-transformers/all-mpnet-base-v2' (768-dim, balanced speed/quality).
@@ -100,6 +86,15 @@ class RedisVectorStorageAdapter(StorageAdapter):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+
+        index_name = kwargs.get('index_name', 'chatterbot')
+        if not isinstance(index_name, str) or not index_name:
+            raise ValueError('Redis index_name must be a non-empty string.')
+        if any(character in index_name for character in (':', '*', '?', '[', ']', '\\')):
+            raise ValueError(
+                'Redis index_name must not contain a colon or Redis glob metacharacters.'
+            )
+
         from chatterbot.vectorstores import RedisVectorStore
         from langchain_redis import RedisConfig
 
@@ -107,7 +102,7 @@ class RedisVectorStorageAdapter(StorageAdapter):
 
         # https://reference.langchain.com/python/integrations/langchain_redis/
         config = RedisConfig(
-            index_name='chatterbot',
+            index_name=index_name,
             redis_url=self.database_uri,
             content_field='in_response_to',
             legacy_key_format=False,
@@ -256,6 +251,8 @@ class RedisVectorStorageAdapter(StorageAdapter):
             values['id'] = document.id
 
         values.update(document.metadata)
+        values.setdefault('search_text', values.get('text', ''))
+        values.setdefault('search_in_response_to', in_response_to or '')
 
         # Convert Unix timestamp back to datetime for StatementObject
         # Redis may return this as int, float, or string representation
@@ -265,12 +262,19 @@ class RedisVectorStorageAdapter(StorageAdapter):
                 # Convert string to float first
                 created_at_value = float(created_at_value)
             if isinstance(created_at_value, (int, float)):
-                values['created_at'] = datetime.fromtimestamp(created_at_value)
+                values['created_at'] = datetime.fromtimestamp(created_at_value, timezone.utc)
 
         tags = values['tags']
         values['tags'] = list(set(tags.split('|') if tags else []))
 
         return StatementObject(**values)
+
+    def _strip_key_prefix(self, key):
+        prefix = self.vector_store.config.key_prefix
+        marker = f'{prefix}:'
+        if prefix and key.startswith(marker):
+            return key[len(marker):]
+        return key
 
     def count(self) -> int:
         """
@@ -291,10 +295,16 @@ class RedisVectorStorageAdapter(StorageAdapter):
         Removes any responses from statements where the response text matches
         the input text.
         """
-        client = self.vector_store.index.client
-        client.delete(statement.id)
+        if isinstance(statement, str):
+            matches = self.filter(text=statement, page_size=1)
+            if not matches:
+                return
+            statement = matches[0]
+        if statement.id:
+            key = self._strip_key_prefix(statement.id)
+            self.vector_store.delete(ids=[key])
 
-    def filter(self, page_size=4, **kwargs):
+    def filter(self, page_size=None, **kwargs):
         """
         Returns a list of objects from the database.
         The kwargs parameter can contain any number
@@ -315,7 +325,12 @@ class RedisVectorStorageAdapter(StorageAdapter):
             - search_in_response_to_contains
             - order_by
         """
-        from redisvl.query.filter import Tag, Text
+        from redisvl.query.filter import Tag
+
+        stream = kwargs.pop('_stream', False)
+        if page_size is not None and page_size <= 0:
+            return []
+        batch_size = min(page_size or 1000, 10000)
 
         # https://redis.io/docs/latest/develop/interact/search-and-query/advanced-concepts/query_syntax/
         filter_condition = None
@@ -325,18 +340,8 @@ class RedisVectorStorageAdapter(StorageAdapter):
         if ordering:
             ordering = ','.join(ordering)
 
-        if 'in_response_to' in kwargs:
-            filter_condition = Text('in_response_to') == kwargs['in_response_to']
-
         if 'conversation' in kwargs:
             query = Tag('conversation') == kwargs['conversation']
-            if filter_condition:
-                filter_condition &= query
-            else:
-                filter_condition = query
-
-        if 'persona' in kwargs:
-            query = Tag('persona') == kwargs['persona']
             if filter_condition:
                 filter_condition &= query
             else:
@@ -349,36 +354,39 @@ class RedisVectorStorageAdapter(StorageAdapter):
             else:
                 filter_condition = query
 
-        if 'exclude_text' in kwargs:
-            for excl_text in kwargs['exclude_text']:
-                query = Text('text') != excl_text
-                if filter_condition:
-                    filter_condition &= query
-                else:
-                    filter_condition = query
+        def matches(statement):
+            for field in ('text', 'in_response_to', 'persona'):
+                if field in kwargs and getattr(statement, field) != kwargs[field]:
+                    return False
+            if 'search_text' in kwargs and statement.text != kwargs['search_text']:
+                return False
+            if 'search_in_response_to' in kwargs and statement.in_response_to != kwargs['search_in_response_to']:
+                return False
+            if statement.text in (kwargs.get('exclude_text') or []):
+                return False
+            if any(word.lower() in statement.text.lower() for word in (kwargs.get('exclude_text_words') or [])):
+                return False
+            prefix = kwargs.get('persona_not_startswith')
+            return not prefix or not (statement.persona or '').startswith(prefix)
 
-        if 'exclude_text_words' in kwargs and kwargs['exclude_text_words']:
-            for excl_word in kwargs['exclude_text_words']:
-                query = Text('text') % f'-({excl_word})'
-                if filter_condition:
-                    filter_condition &= query
-                else:
-                    filter_condition = query
-
-        if 'persona_not_startswith' in kwargs:
-            _query = _escape_redis_special_characters(kwargs['persona_not_startswith'])
-            query = Text('persona') % f'-(%%{_query}%%)'
-            if filter_condition:
-                filter_condition &= query
-            else:
-                filter_condition = query
-
-        if 'text' in kwargs:
-            query = Text('text') == kwargs['text']
-            if filter_condition:
-                filter_condition &= query
-            else:
-                filter_condition = query
+        def vector_search(query):
+            limit = batch_size
+            while True:
+                results = self.vector_store.similarity_search_with_score(
+                    query,
+                    k=limit,
+                    return_all=True,
+                    filter=filter_condition,
+                    sort_by=ordering,
+                )
+                documents = self._add_confidence_to_results(results)
+                statements = [
+                    statement for document in documents
+                    if matches(statement := self.model_to_object(document))
+                ]
+                if len(statements) >= (page_size or batch_size) or len(results) < limit or limit >= 10000:
+                    return statements[:page_size]
+                limit = min(limit * 2, 10000)
 
         if 'search_text_contains' in kwargs:
             # Find statements whose text (responses) are similar.
@@ -393,33 +401,7 @@ class RedisVectorStorageAdapter(StorageAdapter):
             # similar responses.
             _search_query = kwargs['search_text_contains']
 
-            results = self.vector_store.similarity_search_with_score(
-                _search_query,
-                k=page_size,  # The number of results to return
-                return_all=True,  # Include the full document with IDs
-                filter=filter_condition,
-                sort_by=ordering
-            )
-
-            documents = self._add_confidence_to_results(results)
-            return [self.model_to_object(document) for document in documents]
-
-        # Redis uses vector similarity: we search for statements whose actual
-        # text field is semantically similar to the text that produced this search_text.
-        # This is stored in the closest_match.text field, but BestMatch only passes
-        # search_text. Since we can't reverse POS tags to original text (for now),
-        # we treat this parameter as a signal to do text-based similarity search.
-        #
-        # Note: The caller should ideally pass the actual text, but for compatibility
-        # we'll work with what we receive. In practice, search_text_contains is the
-        # better parameter for this use case.
-        if 'search_text' in kwargs:
-            # For now, we'll treat search_text as a filter-only parameter
-            # and fall through to the regular query_search below.
-            # This prevents the broken behavior of embedding POS tags.
-            # The proper fix requires BestMatch to pass additional context
-            # or use search_text_contains instead.
-            pass
+            return vector_search(_search_query)
 
         ordering = kwargs.get('order_by', None)
 
@@ -432,23 +414,33 @@ class RedisVectorStorageAdapter(StorageAdapter):
         if 'search_in_response_to_contains' in kwargs:
             _search_text = kwargs.get('search_in_response_to_contains', '')
 
-            results = self.vector_store.similarity_search_with_score(
-                _search_text,
-                k=page_size,  # The number of results to return
-                return_all=True,  # Include the full document with IDs
-                filter=filter_condition,
-                sort_by=ordering
-            )
-
-            documents = self._add_confidence_to_results(results)
+            return vector_search(_search_text)
         else:
-            documents = self.vector_store.query_search(
-                k=page_size,
-                filter=filter_condition,
-                sort_by=ordering
-            )
+            result_limit = None if stream else page_size
 
-        return [self.model_to_object(document) for document in documents]
+            def iter_statements():
+                count = 0
+                offset = 0
+                while result_limit is None or count < result_limit:
+                    documents = self.vector_store.query_search(
+                        k=batch_size,
+                        filter=filter_condition,
+                        sort_by=ordering,
+                        offset=offset,
+                    )
+                    for document in documents:
+                        statement = self.model_to_object(document)
+                        if matches(statement):
+                            yield statement
+                            count += 1
+                            if result_limit is not None and count >= result_limit:
+                                return
+                    if len(documents) < batch_size:
+                        break
+                    offset += len(documents)
+
+            statements = iter_statements()
+            return statements if stream else list(statements)
 
     def create(
         self,
@@ -471,8 +463,10 @@ class RedisVectorStorageAdapter(StorageAdapter):
         # Handle created_at: convert datetime to timestamp if needed
         created_at_value = kwargs.get('created_at')
         if isinstance(created_at_value, datetime):
+            if created_at_value.tzinfo is None:
+                created_at_value = created_at_value.replace(tzinfo=timezone.utc)
             created_at_timestamp = created_at_value.timestamp()
-        elif created_at_value:
+        elif created_at_value is not None:
             created_at_timestamp = created_at_value
         else:
             created_at_timestamp = _default_date.timestamp()
@@ -490,7 +484,7 @@ class RedisVectorStorageAdapter(StorageAdapter):
 
         ids = self.vector_store.add_texts([in_response_to or ''], [metadata])
 
-        metadata['created_at'] = _default_date
+        metadata['created_at'] = datetime.fromtimestamp(created_at_timestamp, timezone.utc)
         metadata['tags'] = unique_tags
         metadata.pop('text')
         statement = StatementObject(
@@ -551,29 +545,38 @@ class RedisVectorStorageAdapter(StorageAdapter):
         if statement.id:
             # When updating with an existing ID, first delete the old entry
             # to ensure a duplicate entry is not created
-            client = self.vector_store.index.client
-            client.delete(statement.id)
+            key = self._strip_key_prefix(statement.id)
 
-            # Extract the key from the full ID (format: prefix:key)
-            if ':' in statement.id:
-                key = statement.id.split(':', 1)[1]
-            else:
-                # If no delimiter found, use the entire ID as the key
-                key = statement.id
+            self.vector_store.delete(ids=[key])
 
-            ids = self.vector_store.add_texts(
+            self.vector_store.add_texts(
                 [document.page_content], [metadata], keys=[key]
             )
         else:
             self.vector_store.add_documents([document])
 
-    def get_random(self):
+    def get_random(self, **filters):
         """
         Returns a random statement from the database.
         """
+        if filters:
+            supported = {
+                'conversation', 'persona', 'tags', 'in_response_to', 'text',
+                'exclude_text', 'exclude_text_words', 'persona_not_startswith',
+                'search_text', 'search_in_response_to', 'search_text_contains',
+                'search_in_response_to_contains', 'order_by', 'page_size',
+            }
+            unsupported = filters.keys() - supported
+            if unsupported:
+                raise ValueError('Unsupported Redis filters: {}'.format(', '.join(sorted(unsupported))))
+            return self._get_random_from_statements(self.filter(_stream=True, **filters))
+
         client = self.vector_store.index.client
 
-        random_key = client.randomkey()
+        random_key = None
+        for index, key in enumerate(client.scan_iter(f'{self.vector_store.config.index_name}:*'), 1):
+            if random.randrange(index) == 0:
+                random_key = key
 
         if random_key:
             # Get the hash data from Redis
@@ -582,10 +585,6 @@ class RedisVectorStorageAdapter(StorageAdapter):
             if data and b'_metadata_json' in data:
                 # Parse the metadata
                 metadata = json.loads(data[b'_metadata_json'].decode())
-
-                # Convert created_at from Unix timestamp back to datetime
-                if 'created_at' in metadata and isinstance(metadata['created_at'], (int, float)):
-                    metadata['created_at'] = datetime.fromtimestamp(metadata['created_at'])
 
                 # Get the in_response_to from the hash
                 in_response_to = data.get(b'in_response_to', b'').decode()
@@ -606,18 +605,7 @@ class RedisVectorStorageAdapter(StorageAdapter):
         """
         Remove all existing documents from the database.
         """
-        index_name = self.vector_store.config.index_name
-        client = self.vector_store.index.client
-
-        for key in client.scan_iter(f'{index_name}:*'):
-            # self.vector_store.index.drop_keys(key)
-            client.delete(key)
-
-        # Commenting this out for now because there is no step
-        # to recreate the index after it is dropped (really what
-        # we want is to delete all the keys in the index, but
-        # keep the index itself)
-        # self.vector_store.index.delete(drop=True)
+        self.vector_store.index.clear()
 
     def close(self):
         """
