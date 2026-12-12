@@ -249,7 +249,7 @@ class MongoDatabaseAdapter(StorageAdapter):
         count = self.count()
 
         if count < 1:
-            raise self.EmptyDatabaseException()
+            raise self.NoMatchingStatementsException()
 
         random_integer = randint(0, count - 1)
 

@@ -176,7 +176,7 @@ class MongoDatabaseAdapterTestCase(FilteredRandomCases, MongoAdapterTestCase):
     def test_get_random_no_data(self):
         from chatterbot.storage import StorageAdapter
 
-        with self.assertRaises(StorageAdapter.EmptyDatabaseException):
+        with self.assertRaises(StorageAdapter.NoMatchingStatementsException):
             self.adapter.get_random()
 
     def test_mongo_to_object(self):

@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 import json
 import random
+from typing import cast
 from chatterbot.storage import StorageAdapter
 from chatterbot.conversation import Statement as StatementObject
 
@@ -587,26 +588,38 @@ class RedisVectorStorageAdapter(StorageAdapter):
 
         if random_key:
             # Get the hash data from Redis
-            data = client.hgetall(random_key)
+            data = cast(dict[bytes | str, bytes | str], client.hgetall(random_key))
 
-            if data and b'_metadata_json' in data:
-                # Parse the metadata
-                metadata = json.loads(data[b'_metadata_json'].decode())
+            if data:
+                content_field = self.vector_store.config.content_field
+                embedding_field = self.vector_store.config.embedding_field
+                fields = {}
+                for key, value in data.items():
+                    key = key.decode() if isinstance(key, bytes) else key
+                    if key == embedding_field:
+                        continue
+                    value = value.decode() if isinstance(value, bytes) else value
+                    fields[key] = value
 
-                # Get the in_response_to from the hash
-                in_response_to = data.get(b'in_response_to', b'').decode()
+                metadata_json = fields.pop('_metadata_json', None)
+                if metadata_json is not None:
+                    metadata = json.loads(metadata_json)
+                    in_response_to = fields.get(content_field, '')
+                else:
+                    in_response_to = fields.pop(content_field, '')
+                    metadata = fields
 
                 # Create a Document-like object to use with model_to_object
                 Document = self.get_statement_model()
                 document = Document(
                     page_content=in_response_to if in_response_to else '',
                     metadata=metadata,
-                    id=random_key.decode()
+                    id=random_key.decode() if isinstance(random_key, bytes) else random_key
                 )
 
                 return self.model_to_object(document)
 
-        raise self.EmptyDatabaseException()
+        raise self.NoMatchingStatementsException()
 
     def drop(self):
         """

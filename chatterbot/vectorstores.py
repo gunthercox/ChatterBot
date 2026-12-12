@@ -69,6 +69,9 @@ class RedisVectorStore(LangChainRedisVectorStore):
         else:
             full_documents = []
 
+        # Python 3.14 compatibility workaround: the inherited helper fails with
+        # the current dependency stack. Remove this conversion once upstream
+        # _prepare_docs_full supports Python 3.14.
         documents = []
         for result, full_document in zip(results, full_documents):
             if full_document is None:

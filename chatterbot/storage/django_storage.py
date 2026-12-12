@@ -227,7 +227,7 @@ class DjangoStorageAdapter(StorageAdapter):
         statement = Statement.objects.using(self.database).order_by('?').first()
 
         if statement is None:
-            raise self.EmptyDatabaseException()
+            raise self.NoMatchingStatementsException()
 
         return statement
 

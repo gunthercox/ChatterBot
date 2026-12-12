@@ -450,7 +450,7 @@ class SQLStorageAdapter(StorageAdapter):
         try:
             count = self.count()
             if count < 1:
-                raise self.EmptyDatabaseException()
+                raise self.NoMatchingStatementsException()
 
             random_index = random.randrange(0, count)
             random_statement = session.query(Statement)[random_index]

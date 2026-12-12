@@ -160,8 +160,9 @@ class StorageAdapter(object):
         filters, selection is uniform over the results returned by ``filter``.
         The supported filters and search result limits depend on the adapter.
 
-        Raise ``NoMatchingStatementsException`` if filters match no statements.
-        This exception is a subclass of ``EmptyDatabaseException``.
+        Raise ``NoMatchingStatementsException`` if no statement is available,
+        including when filters match no statements. This exception is a
+        subclass of ``EmptyDatabaseException``.
         """
         raise self.AdapterMethodNotImplementedError(
             'The `get_random` method is not implemented by this adapter.'
