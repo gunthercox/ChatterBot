@@ -69,6 +69,22 @@ class RedisVectorStore(LangChainRedisVectorStore):
         else:
             full_documents = []
 
-        return self._prepare_docs_full(
-            True, results, full_documents, True
-        )
+        documents = []
+        for result, full_document in zip(results, full_documents):
+            if full_document is None:
+                continue
+
+            metadata = {
+                key: value
+                for key, value in full_document.items()
+                if key not in [self.config.content_field, self.config.embedding_field]
+            }
+            documents.append(
+                Document(
+                    id=result[self.config.id_field],
+                    page_content=full_document[self.config.content_field],
+                    metadata=metadata,
+                )
+            )
+
+        return documents
