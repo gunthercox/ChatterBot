@@ -21,6 +21,7 @@ class RedisVectorStorageAdapter(StorageAdapter):
     :type database_uri: str
 
     :keyword index_name: Redis search index and key prefix. Defaults to 'chatterbot'.
+        Must not contain a colon or Redis glob metacharacters.
     :type index_name: str
 
     :keyword embedding_model: The name of the embedding model to use.
@@ -85,6 +86,15 @@ class RedisVectorStorageAdapter(StorageAdapter):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+
+        index_name = kwargs.get('index_name', 'chatterbot')
+        if not isinstance(index_name, str) or not index_name:
+            raise ValueError('Redis index_name must be a non-empty string.')
+        if any(character in index_name for character in (':', '*', '?', '[', ']', '\\')):
+            raise ValueError(
+                'Redis index_name must not contain a colon or Redis glob metacharacters.'
+            )
+
         from chatterbot.vectorstores import RedisVectorStore
         from langchain_redis import RedisConfig
 
@@ -92,7 +102,7 @@ class RedisVectorStorageAdapter(StorageAdapter):
 
         # https://reference.langchain.com/python/integrations/langchain_redis/
         config = RedisConfig(
-            index_name=kwargs.get('index_name', 'chatterbot'),
+            index_name=index_name,
             redis_url=self.database_uri,
             content_field='in_response_to',
             legacy_key_format=False,
@@ -259,6 +269,13 @@ class RedisVectorStorageAdapter(StorageAdapter):
 
         return StatementObject(**values)
 
+    def _strip_key_prefix(self, key):
+        prefix = self.vector_store.config.key_prefix
+        marker = f'{prefix}:'
+        if prefix and key.startswith(marker):
+            return key[len(marker):]
+        return key
+
     def count(self) -> int:
         """
         Return the number of statement entries in the database.
@@ -284,10 +301,7 @@ class RedisVectorStorageAdapter(StorageAdapter):
                 return
             statement = matches[0]
         if statement.id:
-            prefix = self.vector_store.config.key_prefix
-            key = statement.id
-            if prefix and key.startswith(f'{prefix}:'):
-                key = key[len(prefix) + 1:]
+            key = self._strip_key_prefix(statement.id)
             self.vector_store.delete(ids=[key])
 
     def filter(self, page_size=None, **kwargs):
@@ -531,12 +545,7 @@ class RedisVectorStorageAdapter(StorageAdapter):
         if statement.id:
             # When updating with an existing ID, first delete the old entry
             # to ensure a duplicate entry is not created
-            # Extract the key from the full ID (format: prefix:key)
-            if ':' in statement.id:
-                key = statement.id.split(':', 1)[1]
-            else:
-                # If no delimiter found, use the entire ID as the key
-                key = statement.id
+            key = self._strip_key_prefix(statement.id)
 
             self.vector_store.delete(ids=[key])
 
