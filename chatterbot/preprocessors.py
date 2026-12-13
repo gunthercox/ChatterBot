@@ -3,7 +3,6 @@ Statement pre-processors.
 """
 from chatterbot.conversation import Statement
 from unicodedata import normalize
-from re import sub as re_sub
 from html import unescape
 
 
@@ -11,16 +10,7 @@ def clean_whitespace(statement: Statement) -> Statement:
     """
     Remove any consecutive whitespace characters from the statement text.
     """
-    # Replace linebreaks and tabs with spaces
-    # Uses splitlines() which includes a superset of universal newlines:
-    # https://docs.python.org/3/library/stdtypes.html#str.splitlines
-    statement.text = ' '.join(statement.text.splitlines()).replace('\t', ' ')
-
-    # Remove any leading or trailing whitespace
-    statement.text = statement.text.strip()
-
-    # Remove consecutive spaces
-    statement.text = re_sub(' +', ' ', statement.text)
+    statement.text = ' '.join(statement.text.split())
 
     return statement
 

@@ -34,6 +34,12 @@ class CleanWhitespacePreprocessorTestCase(ChatBotTestCase):
 
         self.assertEqual(cleaned.text, normal_text)
 
+    def test_unicode_whitespace_removed(self):
+        statement = Statement(text='The\u00a0\u00a0quick\u2003brown fox')
+        cleaned = preprocessors.clean_whitespace(statement)
+
+        self.assertEqual(cleaned.text, 'The quick brown fox')
+
     def test_consecutive_spaces_removed(self):
         statement = Statement(text='The       quick brown     fox      jumps over the lazy dog.')
         cleaned = preprocessors.clean_whitespace(statement)
