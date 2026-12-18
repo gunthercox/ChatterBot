@@ -181,6 +181,7 @@ class SQLStorageAdapter(StorageAdapter):
         for all listed attributes will be returned.
         """
         from sqlalchemy import or_
+        from sqlalchemy.orm import selectinload
 
         Statement = self.get_model('statement')
         Tag = self.get_model('tag')
@@ -255,6 +256,9 @@ class SQLStorageAdapter(StorageAdapter):
                 statements = statements.order_by(*order_by)
 
             total_statements = statements.count()
+
+            # Load the tags of each page with one query instead of one per statement
+            statements = statements.options(selectinload(Statement.tags))
 
             for start_index in range(0, total_statements, page_size):
                 for statement in statements.slice(start_index, start_index + page_size):

@@ -240,6 +240,28 @@ class SQLStorageAdapterFilterTests(SQLStorageAdapterTestCase):
         self.assertIn("Hi everyone!", results_text_list)
         self.assertIn("The air contains Oxygen.", results_text_list)
 
+    def test_filter_loads_tags_without_a_query_per_statement(self):
+        from sqlalchemy import event
+
+        for index in range(10):
+            self.adapter.create(text=f'Hello {index}', tags=['greeting', f'tag {index}'])
+
+        statements = []
+
+        def record(_conn, _cursor, statement, *_args):
+            statements.append(statement)
+
+        event.listen(self.adapter.engine, 'before_cursor_execute', record)
+        try:
+            results = list(self.adapter.filter(page_size=4))
+        finally:
+            event.remove(self.adapter.engine, 'before_cursor_execute', record)
+
+        self.assertEqual(len(results), 10)
+        self.assertCountEqual(results[0].get_tags(), ['greeting', 'tag 0'])
+        # One count, then a statements query and a tags query for each of the 3 pages
+        self.assertEqual(len(statements), 7)
+
     def test_filter_page_size(self):
         self.adapter.create(text='A')
         self.adapter.create(text='B')

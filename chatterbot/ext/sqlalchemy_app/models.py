@@ -103,7 +103,9 @@ class Statement(Base, StatementMixin):
         """
         Return a list of tags for this statement.
         """
-        return [tag.name for tag in self.tags]
+        # The link table can hold a tag twice; a lazy load returns it once,
+        # selectinload() once per link, so drop the repeats here
+        return list(dict.fromkeys(tag.name for tag in self.tags))
 
     def add_tags(self, *tags):
         """
