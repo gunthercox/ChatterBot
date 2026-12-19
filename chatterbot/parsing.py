@@ -695,34 +695,30 @@ def date_from_duration(base_date: datetime, number_as_string: str, unit: str, du
     Find dates from duration
     Eg: 20 days from now
     Currently does not support strings like "20 days from last monday".
-    Year offsets clamp February 29 to February 28 in non-leap target years.
+    Month and year offsets clamp to the last day of the target month.
     """
     # Check if query is `2 days before yesterday` or `day before yesterday`
     if base_time is not None:
         base_date = date_from_adverb(base_date, base_time)
     num = convert_string_to_number(number_as_string)
+    if duration in ('ago', 'before', 'earlier'):
+        num = -num
+    elif duration not in ('after', 'later', 'from now'):
+        return None
+
     if unit in day_variations:
-        args = {'days': num}
+        return base_date + timedelta(days=num)
     elif unit in minute_variations:
-        args = {'minutes': num}
+        return base_date + timedelta(minutes=num)
     elif unit in week_variations:
-        args = {'weeks': num}
+        return base_date + timedelta(weeks=num)
     elif unit in month_variations:
-        args = {'days': 365 * num / 12}
+        direction = 'last' if num < 0 else 'next'
+        return date_from_relative_week_year(base_date, direction, unit, abs(num))
     elif unit in year_variations:
-        args = {'years': num}
-    if duration == 'ago' or duration == 'before' or duration == 'earlier':
-        if 'years' in args:
-            year = base_date.year - args['years']
-            day = min(base_date.day, calendar.monthrange(year, base_date.month)[1])
-            return datetime(year, base_date.month, day)
-        return base_date - timedelta(**args)
-    elif duration == 'after' or duration == 'later' or duration == 'from now':
-        if 'years' in args:
-            year = base_date.year + args['years']
-            day = min(base_date.day, calendar.monthrange(year, base_date.month)[1])
-            return datetime(year, base_date.month, day)
-        return base_date + timedelta(**args)
+        year = base_date.year + num
+        day = min(base_date.day, calendar.monthrange(year, base_date.month)[1])
+        return datetime(year, base_date.month, day)
 
 
 def this_week_day(base_date: datetime, weekday: int) -> datetime:
