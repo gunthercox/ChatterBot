@@ -44,6 +44,32 @@ class PastDateQuantityTests(TestCase):
                 self.assertEqual(result[0][1], expected)
 
 
+class MonthDurationTests(TestCase):
+
+    def test_month_durations_use_calendar_months(self):
+        base = datetime(2025, 3, 31, 16)
+        cases = (
+            ('1 month ago', datetime(2025, 2, 28)),
+            ('13 months earlier', datetime(2024, 2, 29)),
+            ('a month from now', datetime(2025, 4, 30)),
+            ('two months later', datetime(2025, 5, 31)),
+            ('10 months after', datetime(2026, 1, 31)),
+        )
+        for phrase, expected in cases:
+            with self.subTest(phrase=phrase):
+                self.assertEqual(
+                    parsing.datetime_parsing(phrase, base),
+                    [(phrase, expected, (0, len(phrase)))],
+                )
+
+    def test_month_duration_with_anchor_and_time(self):
+        phrase = '1 month before tomorrow at 2:30 pm'
+        self.assertEqual(
+            parsing.datetime_parsing(phrase, datetime(2025, 2, 28)),
+            [(phrase, datetime(2025, 2, 1, 14, 30), (0, len(phrase)))],
+        )
+
+
 class LeapYearDurationTests(TestCase):
     def assert_parses(self, phrase, base, expected):
         text = 'Schedule it ' + phrase + '.'
