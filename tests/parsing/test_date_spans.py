@@ -26,6 +26,22 @@ class RepeatedDateSpanTests(TestCase):
             ],
         )
 
+    def test_explicit_leap_days_do_not_use_the_base_year(self):
+        leap_day = datetime(2024, 2, 29)
+        self.assertEqual(
+            parsing.datetime_parsing(
+                'February 29 2024 and February 29 2024', datetime(2025, 3, 1)
+            ),
+            [
+                ('February 29 2024', leap_day, (0, 16)),
+                ('February 29 2024', leap_day, (21, 37)),
+            ],
+        )
+
+    def test_invalid_explicit_leap_day_still_raises(self):
+        with self.assertRaises(ValueError):
+            parsing.datetime_parsing('February 29 2025', self.base_date)
+
     def test_repeated_full_dates_suppress_nested_matches(self):
         self.assertEqual(
             parsing.datetime_parsing('June 5 2026 and June 5 2026', self.base_date),

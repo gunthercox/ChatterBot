@@ -770,19 +770,16 @@ def datetime_parsing(text: str, base_date: datetime = None) -> list[tuple[str, d
     if base_date is None:
         base_date = datetime.now()
 
-    matches = []
     found_array = []
 
-    # Find the position in the string
+    # Apply regex priority before parsing. A nested month and day may be
+    # invalid in the base year even when the full date has a valid year.
     for expression, function in regex:
         for match in expression.finditer(text):
-            matches.append((match.group(), function(match, base_date), match.span()))
-
-    # Keep the first matching expression at each position, in regex priority order.
-    for match, value, spans in matches:
-        if any(spans[0] < selected[2][1] and selected[2][0] < spans[1] for selected in found_array):
-            continue
-        found_array.append((match, value, spans))
+            start, end = match.span()
+            if any(start < span[1] and span[0] < end for _, _, span in found_array):
+                continue
+            found_array.append((match.group(), function(match, base_date), (start, end)))
 
     # To preserve order of the match, sort based on the start position
     return sorted(found_array, key=lambda match: match and match[2][0])
