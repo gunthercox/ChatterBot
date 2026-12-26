@@ -1,5 +1,5 @@
 from chatterbot import ChatBot
-from chatterbot.conversation import Statement
+from chatterbot.trainers import ListTrainer
 
 """
 This example shows how to create a chat bot that
@@ -11,11 +11,13 @@ element from the user.
 # import logging
 # logging.basicConfig(level=logging.INFO)
 
-# Create a new instance of a ChatBot
+# Train only on explicit corrections, not on the bot's own replies.
 bot = ChatBot(
     'Feedback Learning Bot',
-    storage_adapter='chatterbot.storage.SQLStorageAdapter'
+    storage_adapter='chatterbot.storage.SQLStorageAdapter',
+    read_only=True
 )
+trainer = ListTrainer(bot, show_training_progress=False)
 
 
 def get_feedback():
@@ -36,19 +38,19 @@ print('Type something to begin...')
 # The following loop will execute each time the user enters input
 while True:
     try:
-        input_statement = Statement(text=input())
-        response = bot.generate_response(
-            input_statement
-        )
+        question = input()
+        response = bot.get_response(question)
 
         print('\n Is "{}" a coherent response to "{}"? \n'.format(
             response.text,
-            input_statement.text
+            question
         ))
         if get_feedback() is False:
             print('please input the correct one')
-            correct_response = Statement(text=input())
-            bot.learn_response(correct_response, input_statement)
+            correct_response = input()
+            # BestMatch scores the question. Training adds a possible answer
+            # without overriding other answers or setting their confidence.
+            trainer.train([question, correct_response])
             print('Responses added to bot!')
 
     # Press ctrl-c or ctrl-d on the keyboard to exit

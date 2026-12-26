@@ -1,4 +1,12 @@
+from contextlib import redirect_stdout
+from functools import partial
+from io import StringIO
+from runpy import run_module
 from unittest import TestCase
+from unittest.mock import patch
+
+from chatterbot import ChatBot
+from chatterbot.tagging import NoOpTagger
 
 
 class ExamplesSmokeTestCase(TestCase):
@@ -22,11 +30,22 @@ class ExamplesSmokeTestCase(TestCase):
         )
 
     def test_learning_feedback_example(self):
-        self.skipTest(
-            'This is being skipped because it contains '
-            'a while loop in the code body and will not '
-            'terminate on its own.'
-        )
+        question = 'How are you?'
+        answer = 'Fine.'
+        inputs = [question, 'no', answer, question, 'yes', EOFError]
+        create_bot = partial(ChatBot, database_uri=None, tagger=NoOpTagger)
+        with (
+            patch('chatterbot.ChatBot', create_bot),
+            patch('builtins.input', side_effect=inputs),
+            redirect_stdout(StringIO()) as output,
+        ):
+            bot = run_module('examples.learning_feedback_example')['bot']
+        self.addCleanup(bot.storage.close)
+
+        self.assertIn(answer, output.getvalue())
+        self.assertEqual(bot.get_response(question).text, answer)
+        # Only the human-supplied training pair should be stored.
+        self.assertEqual(bot.storage.count(), 2)
 
     def test_math_and_time(self):
         from examples import math_and_time # NOQA
